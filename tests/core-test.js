@@ -10,11 +10,36 @@ assert.equal(C.visibleTask(son,{assigneeId:'d',createdBy:'o'},C.DEFAULT_SETTINGS
 assert.equal(C.visibleTask(wife,{assigneeId:'d',createdBy:'o'},C.DEFAULT_SETTINGS),true);
 assert.equal(C.visibleEvent(son,{scope:'parents',ownerId:'o'},C.DEFAULT_SETTINGS),false);
 assert.equal(C.visibleEvent(daughter,{scope:'family',ownerId:'o'},C.DEFAULT_SETTINGS),true);
-assert.equal(C.inviteValid({expiresAt:Date.now()+1000}),true);
-assert.equal(C.inviteValid({expiresAt:Date.now()-1}),false);
-assert.equal(C.inviteValid({expiresAt:Date.now()+1000,usedBy:'x'}),false);
 assert.equal(C.duplicateShopping([{name:'حليب',status:'new'}],' حليب '),true);
 assert.equal(C.duplicateShopping([{name:'حليب',status:'done'}],'حليب'),false);
 const st=C.emptyState();st.tasks.push({title:'م',assigneeId:'s',createdBy:'o',dueDate:'2026-12-24',status:'new'});st.shopping.push({name:'خبز',status:'new'});st.events.push({title:'موعد',scope:'family',ownerId:'o',date:'2026-12-24'});
 const t=C.todayItems(st,son,'2026-12-24');assert.equal(t.tasks.length+t.shopping.length+t.events.length,3);
-console.log('family-portal core tests: 16/16 passed');
+
+assert.equal(C.normalizePhone('+966 55 123 4567'),'0551234567');
+assert.equal(C.validPhone('0551234567'),true);assert.equal(C.validPhone('123'),false);
+assert.equal(C.validEmail('A@B.com'),true);
+const mem=[{id:'w',name:'زوجة',phone:'0551234567',email:'wife@example.com',role:'wife'}];
+assert.equal(C.findByLogin(mem,'+966551234567').id,'w');
+assert.equal(C.findByLogin(mem,'WIFE@example.com').id,'w');
+assert.equal(C.duplicateMember(mem,'0551234567','other@example.com'),true);
+assert.equal(C.duplicateMember(mem,'0559999999','wife@example.com'),true);
+const wa=C.whatsappMessage(mem[0],'Temp1234','https://example.test/');assert.ok(wa.includes('Temp1234')&&wa.includes('0551234567'));
+
+assert.equal(C.canMail(owner,son),true);assert.equal(C.canMail(son,owner),true);assert.equal(C.canMail(son,daughter),false);
+const mail={fromId:'o',toIds:['w','s'],readBy:['o'],archivedBy:[]};
+assert.equal(C.visibleMail(son,mail),true);assert.equal(C.visibleMail(daughter,mail),false);
+assert.equal(C.unreadMail(son,[mail]),1);assert.equal(C.unreadMail(owner,[mail]),0);
+
+assert.equal(C.validBirthDate('2010-06-15','2026-12-23'),true);
+assert.equal(C.validBirthDate('2027-01-01','2026-12-23'),false);
+assert.equal(C.validBirthDate('2010-02-30','2026-12-23'),false);
+assert.deepEqual(C.ageFromBirthDate('2010-06-15','2026-12-23'),{years:16,months:6});
+assert.deepEqual(C.ageFromBirthDate('2010-12-25','2026-12-23'),{years:15,months:11});
+assert.equal(C.formatAge('2010-06-15','2026-12-23'),'16 سنة و6 أشهر');
+assert.equal(C.formatAge('','2026-12-23'),'--');
+assert.equal(C.canSeeBirthDate(owner,son),true);assert.equal(C.canSeeBirthDate(wife,son),true);
+assert.equal(C.canSeeBirthDate(son,son),true);assert.equal(C.canSeeBirthDate(son,daughter),false);
+const fam=[{id:'o',name:'أب',role:'owner',birthDate:'1980-01-10'},{id:'s',name:'ابن',role:'son',birthDate:'2010-12-25'},{id:'d',name:'ابنة',role:'daughter',birthDate:'2012-03-01'}];
+const up=C.upcomingBirthdays(fam,owner,'2026-12-23',30);assert.equal(up.length,2);assert.equal(up[0].name,'ابن');assert.equal(up[0].daysUntil,2);assert.equal(up[0].turningAge,16);
+const upSon=C.upcomingBirthdays(fam,son,'2026-12-23',30);assert.equal(upSon.length,1);assert.equal(upSon[0].memberId,'s');
+console.log('family-portal core tests: 41/41 passed');

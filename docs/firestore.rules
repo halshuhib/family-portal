@@ -19,13 +19,16 @@ service cloud.firestore {
 
       match /members/{uid} {
         allow read: if isMember(familyId);
-        // Owner provisions members after invite acceptance; no public self-join.
+        // Owner (head of family) provisions members with phone/email and a temporary password; no public self-join.
         allow create, update: if isOwner(familyId);
         allow delete: if false;
-      }
-      match /invites/{inviteId} {
-        allow read, create, update: if isOwner(familyId);
-        allow delete: if false;
+        // Birth date is private: keep it in members/{uid}/private/profile, readable
+        // only by parents or the member themself (Firestore has no field-level rules).
+        match /private/{doc} {
+          allow read: if isParent(familyId) || request.auth.uid == uid;
+          allow create, update: if isOwner(familyId) || request.auth.uid == uid;
+          allow delete: if false;
+        }
       }
       match /tasks/{id} {
         allow read: if isParent(familyId) || (isMember(familyId) && (resource.data.assigneeId == request.auth.uid || resource.data.createdBy == request.auth.uid));
@@ -40,6 +43,13 @@ service cloud.firestore {
       match /events/{id} {
         allow read: if isMember(familyId) && (resource.data.scope == 'family' || resource.data.ownerId == request.auth.uid || (resource.data.scope == 'parents' && isParent(familyId)));
         allow create, update: if isParent(familyId);
+        allow delete: if false;
+      }
+      match /messages/{id} {
+        // Internal family mail: sender or named recipients only; no attachments in this version.
+        allow read: if isMember(familyId) && (resource.data.fromId == request.auth.uid || request.auth.uid in resource.data.toIds);
+        allow create: if isMember(familyId) && request.resource.data.fromId == request.auth.uid;
+        allow update: if isMember(familyId) && (resource.data.fromId == request.auth.uid || request.auth.uid in resource.data.toIds);
         allow delete: if false;
       }
       match /settings/{id} {

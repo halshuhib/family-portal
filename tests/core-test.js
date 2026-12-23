@@ -53,12 +53,21 @@ assert.deepEqual(C.nextSalaryDate('2026-12-28'),{date:'2027-01-27',daysUntil:30,
 assert.deepEqual(C.nextSalaryDate('2027-08-26'),{date:'2027-08-26',daysUntil:0,isToday:true});
 assert.deepEqual(C.nextSalaryDate('2027-08-27'),{date:'2027-09-27',daysUntil:31,isToday:false});
 const cd=C.salaryCountdown(new Date('2026-12-23T10:00:00+03:00'));assert.equal(cd.date,'2026-12-27');assert.equal(cd.days,3);assert.equal(cd.hours,14);
-const tot=C.salaryTotals({basic:10000,allowances:1000,natureAllowance:2500,extras:{'2026-12':{overtime:500,rewards:200,gifts:100}}},'2026-12');
-assert.equal(tot.baseTotal,13500);assert.equal(tot.extraTotal,800);assert.equal(tot.grandTotal,14300);
+// v0.5.0 net salary: gross = basic+transport+nature+allowances; retirement auto 9% of basic (editable);
+// net = gross - retirement - deductions + additions + lumpSum + monthly extra income; annual increment excluded.
+const tot=C.salaryTotals({basic:10000,transportAllowance:600,natureAllowance:2500,allowances:400,annualIncrement:450,extras:{'2026-12':{deductions:150,additions:300,lumpSum:1000,overtime:500,rewards:200,gifts:100}}},'2026-12');
+assert.equal(tot.grossSalary,13500);assert.equal(tot.retirementDeduction,900);assert.equal(tot.retirementIsAuto,true);
+assert.equal(tot.extraTotal,800);assert.equal(tot.netSalary,13500-900-150+300+1000+800);
+assert.equal(tot.annualIncrement,450); // shown for information only, excluded from net above
+const totManual=C.salaryTotals({basic:10000,transportAllowance:600,natureAllowance:2500,allowances:400,retirementDeduction:800,extras:{}},'2026-12');
+assert.equal(totManual.retirementDeduction,800);assert.equal(totManual.retirementIsAuto,false);assert.equal(totManual.netSalary,13500-800);
+const totRound=C.salaryTotals({basic:12345.67,extras:{}},'2026-12');
+assert.equal(totRound.retirementDeduction,1111.11);assert.equal(totRound.netSalary,11234.56);
 assert.equal(C.salaryTotals(null,'2026-12'),null);
-assert.equal(C.salaryTotals({basic:null,allowances:null,natureAllowance:null,extras:{}},'2026-12').grandTotal,null);
+assert.equal(C.salaryTotals({basic:null,transportAllowance:null,allowances:null,natureAllowance:null,extras:{}},'2026-12').netSalary,null);
+assert.equal(C.salaryTotals({basic:null,transportAllowance:null,allowances:null,natureAllowance:null,extras:{}},'2026-12').grossSalary,null);
 // v0.4.0: child requests, budget, age-banded tasks, monthly points
-assert.equal(C.emptyState().version,'0.4.0');
+assert.equal(C.emptyState().version,'0.5.0');
 assert.equal(C.ageBand('2021-06-01','2026-12-23').id,'under6');
 assert.equal(C.ageBand('2018-06-01','2026-12-23').id,'6to9');
 assert.equal(C.ageBand('2014-06-01','2026-12-23').id,'10to12');
@@ -92,4 +101,4 @@ bst.expenses=[{amount:300,date:'2026-12-10'},{amount:100,date:'2026-11-10'}];
 assert.equal(C.budgetForMonth(bst.budget,'2026-12'),2500);assert.equal(C.budgetForMonth(bst.budget,'2027-01'),3000);
 assert.deepEqual(C.budgetSummary(bst,'2026-12'),{budget:2500,spent:300,committed:200,remaining:2200,remainingAfterCommitted:2000});
 assert.equal(C.budgetSummary(C.emptyState(),'2026-12').remaining,null);
-console.log('family-portal core tests: 95/95 passed');
+console.log('family-portal core tests: 113/113 passed');

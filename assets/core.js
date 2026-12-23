@@ -2,7 +2,7 @@
 const FamilyCore=(()=>{
  const ROLES={owner:'مدير العائلة',wife:'الزوجة — شريكة إدارة البيت',son:'الابن',daughter:'الابنة'};
  const DEFAULT_SETTINGS={wifePartner:true,wifeSections:{tasks:true,shopping:true,events:true},childCanAddShopping:true,childCanAddTask:true,childSeesFamilyEvents:true};
- function emptyState(){return{version:'0.4.0',members:[],salary:null,tasks:[],shopping:[],events:[],messages:[],requests:[],expenses:[],budget:{monthly:null,months:{}},reward:{description:'',targetPoints:null},settings:structuredClone(DEFAULT_SETTINGS),audit:[]};}
+ function emptyState(){return{version:'0.5.0',members:[],salary:null,tasks:[],shopping:[],events:[],messages:[],requests:[],expenses:[],budget:{monthly:null,months:{}},reward:{description:'',targetPoints:null},settings:structuredClone(DEFAULT_SETTINGS),audit:[]};}
  function isParent(m){return m&&(m.role==='owner'||m.role==='wife');}
  function can(m,action,settings=DEFAULT_SETTINGS){
   if(!m)return false; if(m.role==='owner')return true;
@@ -37,7 +37,22 @@ const FamilyCore=(()=>{
  function nextSalaryDate(todayStr){const t=parseDate(todayStr);if(!t)return null;let y=t.getUTCFullYear(),mo=t.getUTCMonth()+1;let d=salaryDateForMonth(y,mo);if(d<todayStr){mo++;if(mo>12){mo=1;y++;}d=salaryDateForMonth(y,mo);}const days=Math.round((parseDate(d)-t)/86400000);return{date:d,daysUntil:days,isToday:days===0};}
  function salaryCountdown(now){const n=now instanceof Date?now:new Date(now);if(isNaN(n))return null;const todayStr=n.toLocaleDateString('en-CA',{timeZone:'Asia/Riyadh'});const next=nextSalaryDate(todayStr);if(!next)return null;const target=new Date(next.date+'T00:00:00+03:00');const ms=Math.max(0,target-n);return{date:next.date,days:Math.floor(ms/86400000),hours:Math.floor(ms%86400000/3600000),isToday:next.isToday};}
  function num(v){const n=Number(v);return v===''||v===null||v===undefined||!isFinite(n)||n<0?null:n;}
- function salaryTotals(salary,monthKey){if(!salary)return null;const basic=num(salary.basic),allowances=num(salary.allowances),nature=num(salary.natureAllowance);const ex=(salary.extras&&salary.extras[monthKey])||{};const overtime=num(ex.overtime),rewards=num(ex.rewards),gifts=num(ex.gifts);const baseParts=[basic,allowances,nature],extraParts=[overtime,rewards,gifts];const baseTotal=baseParts.some(x=>x!==null)?baseParts.reduce((a,x)=>a+(x||0),0):null;const extraTotal=extraParts.some(x=>x!==null)?extraParts.reduce((a,x)=>a+(x||0),0):null;return{basic,allowances,natureAllowance:nature,overtime,rewards,gifts,baseTotal,extraTotal,grandTotal:baseTotal===null&&extraTotal===null?null:(baseTotal||0)+(extraTotal||0)};}
+ function round2(v){return Math.round((v+Number.EPSILON)*100)/100;}
+ function salaryTotals(salary,monthKey){if(!salary)return null;
+  const basic=num(salary.basic),transport=num(salary.transportAllowance),nature=num(salary.natureAllowance),allowances=num(salary.allowances);
+  const annualIncrement=num(salary.annualIncrement);
+  const ex=(salary.extras&&salary.extras[monthKey])||{};
+  const overtime=num(ex.overtime),rewards=num(ex.rewards),gifts=num(ex.gifts);
+  const additions=num(ex.additions),deductions=num(ex.deductions),lumpSum=num(ex.lumpSum);
+  const grossParts=[basic,transport,nature,allowances];
+  const grossSalary=grossParts.some(x=>x!==null)?round2(grossParts.reduce((a,x)=>a+(x||0),0)):null;
+  const manualRetirement=num(salary.retirementDeduction);
+  const retirementDeduction=manualRetirement!==null?round2(manualRetirement):(basic!==null?round2(basic*0.09):null);
+  const extraParts=[overtime,rewards,gifts];
+  const extraTotal=extraParts.some(x=>x!==null)?round2(extraParts.reduce((a,x)=>a+(x||0),0)):null;
+  const hasNet=grossSalary!==null||retirementDeduction!==null||deductions!==null||additions!==null||lumpSum!==null||extraTotal!==null;
+  const netSalary=hasNet?round2((grossSalary||0)-(retirementDeduction||0)-(deductions||0)+(additions||0)+(lumpSum||0)+(extraTotal||0)):null;
+  return{basic,transportAllowance:transport,natureAllowance:nature,allowances,grossSalary,retirementDeduction,retirementIsAuto:manualRetirement===null&&basic!==null,deductions,annualIncrement,additions,lumpSum,overtime,rewards,gifts,extraTotal,netSalary,baseTotal:grossSalary,grandTotal:netSalary};}
  function todayItems(state,member,dateStr){return{tasks:state.tasks.filter(t=>visibleTask(member,t,state.settings)&&t.dueDate===dateStr&&t.status!=='done'&&t.status!=='approved'),shopping:state.shopping.filter(x=>!x.archived&&x.status!=='done'),events:state.events.filter(e=>visibleEvent(member,e,state.settings)&&e.date===dateStr)};}
  // --- Child requests, household budget, age-banded tasks, monthly points (v0.4.0) ---
  const AGE_BANDS=[

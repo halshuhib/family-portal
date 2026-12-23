@@ -10,6 +10,9 @@ service cloud.firestore {
     }
     function isOwner(familyId) { return isMember(familyId) && member(familyId).role == 'owner'; }
     function isParent(familyId) { return isMember(familyId) && member(familyId).role in ['owner','wife']; }
+    function memberById(familyId, uid) {
+      return get(/databases/$(database)/documents/families/$(familyId)/members/$(uid)).data;
+    }
 
     match /families/{familyId} {
       allow read: if isMember(familyId);
@@ -20,21 +23,27 @@ service cloud.firestore {
       match /members/{uid} {
         allow read: if isMember(familyId);
         // Owner (head of family) provisions members with phone/email and a temporary password; no public self-join.
-        // Data update is phone/email only (password lives in Auth): a member updates
-        // their own contact data, the owner updates family members'; name, birth
-        // date and role can never change through a data update.
+        // Wife name is stored in full as entered. Children store firstName only;
+        // display name appends the head of family's name. Ordinary data update
+        // is phone/email only (password lives in Auth). Only the head of family
+        // may additionally correct a wife's full name or a child's firstName;
+        // role can never change through an update.
         allow create: if isOwner(familyId);
-        allow update: if (isOwner(familyId) || request.auth.uid == uid)
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['phone', 'email', 'mustChangePassword']);
+        allow update: if (request.auth.uid == uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['phone', 'email', 'mustChangePassword']))
+          || (isOwner(familyId) && resource.data.role in ['wife', 'son', 'daughter']
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['phone', 'email', 'mustChangePassword', 'name', 'firstName']));
         allow delete: if false;
         // Birth date is private: keep it in members/{uid}/private/profile, readable
         // only by parents or the member themself (Firestore has no field-level rules).
         match /private/{doc} {
           allow read: if isParent(familyId) || request.auth.uid == uid;
-          // Birth date is entered by the owner at account creation and is not
-          // editable through member data update.
+          // Birth date is entered by the owner at account creation. It is not
+          // editable through a member's own data update; only the head of
+          // family may correct it for the wife and children.
           allow create: if isOwner(familyId);
-          allow update: if false;
+          allow update: if isOwner(familyId) && memberById(familyId, uid).role in ['wife', 'son', 'daughter']
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['birthDate']);
           allow delete: if false;
         }
       }

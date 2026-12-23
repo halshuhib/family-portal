@@ -40,7 +40,7 @@ assert.equal(C.formatAge('','2026-12-23'),'--');
 assert.equal(C.canSeeBirthDate(owner,son),true);assert.equal(C.canSeeBirthDate(wife,son),true);
 assert.equal(C.canSeeBirthDate(son,son),true);assert.equal(C.canSeeBirthDate(son,daughter),false);
 const fam=[{id:'o',name:'أب',role:'owner',birthDate:'1980-01-10'},{id:'s',name:'ابن',role:'son',birthDate:'2010-12-25'},{id:'d',name:'ابنة',role:'daughter',birthDate:'2012-03-01'}];
-const up=C.upcomingBirthdays(fam,owner,'2026-12-23',30);assert.equal(up.length,2);assert.equal(up[0].name,'ابن');assert.equal(up[0].daysUntil,2);assert.equal(up[0].turningAge,16);
+const up=C.upcomingBirthdays(fam,owner,'2026-12-23',30);assert.equal(up.length,2);assert.equal(up[0].name,'ابن أب');assert.equal(up[0].daysUntil,2);assert.equal(up[0].turningAge,16);
 const upSon=C.upcomingBirthdays(fam,son,'2026-12-23',30);assert.equal(upSon.length,1);assert.equal(upSon[0].memberId,'s');
 
 assert.equal(C.canSeeSalary(owner),true);assert.equal(C.canSeeSalary(wife),false);assert.equal(C.canSeeSalary(son),false);
@@ -67,7 +67,7 @@ assert.equal(C.salaryTotals(null,'2026-12'),null);
 assert.equal(C.salaryTotals({basic:null,transportAllowance:null,allowances:null,natureAllowance:null,extras:{}},'2026-12').netSalary,null);
 assert.equal(C.salaryTotals({basic:null,transportAllowance:null,allowances:null,natureAllowance:null,extras:{}},'2026-12').grossSalary,null);
 // v0.4.0: child requests, budget, age-banded tasks, monthly points
-assert.equal(C.emptyState().version,'0.6.0');
+assert.equal(C.emptyState().version,'0.7.0');
 assert.equal(C.ageBand('2021-06-01','2026-12-23').id,'under6');
 assert.equal(C.ageBand('2018-06-01','2026-12-23').id,'6to9');
 assert.equal(C.ageBand('2014-06-01','2026-12-23').id,'10to12');
@@ -120,4 +120,33 @@ assert.equal(C.canOwnerUpdateContact(fam2[0],fam2[1]),true);assert.equal(C.canOw
 assert.equal(C.validNewPassword('NewPass123','OldPass123'),true);
 assert.equal(C.validNewPassword('short','OldPass123'),false);
 assert.equal(C.validNewPassword('OldPass123','OldPass123'),false);
-console.log('family-portal core tests: 130/130 passed');
+
+// v0.7.0: wife keeps her full name; children enter first name only and display appended to head of family.
+// Only the head of family corrects wife/children name and birth date; other data update stays password/email/phone.
+const famNames=[
+ {id:'o',name:'حسين يوسف الشهيب',role:'owner',phone:'0550000001',email:'o@example.com',birthDate:'1980-01-10'},
+ {id:'w',name:'فاطمة محمد العتيبي',role:'wife',phone:'0550000002',email:'w@example.com',birthDate:'1985-05-05'},
+ {id:'s',firstName:'عبدالعزيز',name:'عبدالعزيز حسين يوسف الشهيب',role:'son',phone:'0550000003',email:'s@example.com',birthDate:'2012-03-01'},
+ {id:'d',name:'نورة',role:'daughter',phone:'0550000004',email:'d@example.com',birthDate:'2014-04-02'}];
+assert.equal(C.displayName(famNames[1],famNames),'فاطمة محمد العتيبي');
+assert.equal(C.displayName(famNames[2],famNames),'عبدالعزيز حسين يوسف الشهيب');
+assert.equal(C.displayName(famNames[3],famNames),'نورة حسين يوسف الشهيب');
+assert.equal(C.memberNameForRole('daughter','سارة',famNames),'سارة حسين يوسف الشهيب');
+assert.equal(C.memberNameForRole('wife','فاطمة محمد العتيبي',famNames),'فاطمة محمد العتيبي');
+assert.equal(C.validateMemberName('son','عبدالعزيز حسين'),'first-name-only');
+assert.equal(C.validateMemberName('wife','فاطمة محمد العتيبي'),null);
+assert.equal(C.canOwnerCorrectMember(famNames[0],famNames[1]),true);
+assert.equal(C.canOwnerCorrectMember(famNames[1],famNames[2]),false);
+assert.equal(C.validateMemberCorrection(famNames[0],famNames,'s','عبدالله','2012-02-30','2026-12-23'),'invalid-birth-date');
+const correctedSon=C.applyMemberCorrection(famNames[0],famNames,'s','عبدالله','2012-03-02','2026-12-23');
+assert.equal(correctedSon.firstName,'عبدالله');
+assert.equal(C.displayName(correctedSon,famNames),'عبدالله حسين يوسف الشهيب');
+assert.equal(correctedSon.birthDate,'2012-03-02');
+const correctedWife=C.applyMemberCorrection(famNames[0],famNames,'w','فاطمة محمد السبيعي','1985-05-06','2026-12-23');
+assert.equal(C.displayName(correctedWife,famNames),'فاطمة محمد السبيعي');
+assert.equal(correctedWife.birthDate,'1985-05-06');
+assert.equal(C.applyMemberCorrection(famNames[1],famNames,'d','هند','2014-04-03','2026-12-23'),null);
+assert.equal(famNames[3].name,'نورة');
+assert.ok(C.whatsappMessage(famNames[2],'Temp1234','https://example.test/',famNames).includes('عبدالله حسين يوسف الشهيب'));
+
+console.log('family-portal core tests: 152/152 passed');

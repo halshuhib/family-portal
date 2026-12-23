@@ -85,6 +85,26 @@ service cloud.firestore {
         allow create, update: if isOwner(familyId);
         allow delete: if false;
       }
+      match /wifeAllowanceMovements/{id} {
+        // Wife allowance ledger: her grocery spend from her allowance, approved
+        // support credits, leftover returns to the husband and owner top-up
+        // transfers. Parents read the full ledger; the wife records her own
+        // spend/returns, the owner records credits/top-ups. No delete.
+        allow read: if isParent(familyId);
+        allow create: if isParent(familyId) && request.resource.data.createdBy == request.auth.uid;
+        allow update: if isParent(familyId);
+        allow delete: if false;
+      }
+      match /wifeSupportRequests/{id} {
+        // Estimated financial support the wife asks her husband for: she raises
+        // it with a reason and amount, he approves (crediting her balance) or
+        // rejects; she records spending from it and returns any leftover.
+        allow read: if isParent(familyId);
+        allow create: if isMember(familyId) && member(familyId).role == 'wife'
+          && request.resource.data.createdBy == request.auth.uid;
+        allow update: if isParent(familyId);
+        allow delete: if false;
+      }
       match /reward/{id} {
         // Monthly reward and its points target, set by the parents.
         allow read: if isMember(familyId);

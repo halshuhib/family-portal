@@ -67,7 +67,7 @@ assert.equal(C.salaryTotals(null,'2026-12'),null);
 assert.equal(C.salaryTotals({basic:null,transportAllowance:null,allowances:null,natureAllowance:null,extras:{}},'2026-12').netSalary,null);
 assert.equal(C.salaryTotals({basic:null,transportAllowance:null,allowances:null,natureAllowance:null,extras:{}},'2026-12').grossSalary,null);
 // v0.4.0: child requests, budget, age-banded tasks, monthly points
-assert.equal(C.emptyState().version,'0.9.0');
+assert.equal(C.emptyState().version,'0.10.0');
 assert.equal(C.ageBand('2021-06-01','2026-12-23').id,'under6');
 assert.equal(C.ageBand('2018-06-01','2026-12-23').id,'6to9');
 assert.equal(C.ageBand('2014-06-01','2026-12-23').id,'10to12');
@@ -234,4 +234,69 @@ assert.equal(C.wifeAllowanceSummary(wst,'2026-12-23').remaining,null); // 27 uns
 assert.equal(C.fundingSourceLabel('wifeAllowance'),'مصروف الأم'); // 28
 assert.equal(C.fundingSourceLabel('ownerSalary'),'راتب الأب وميزانية البيت'); // 29
 
-console.log('family-portal core tests: 200/200 passed');
+// v0.10.0: wife spends from her allowance on household groceries, or asks her
+// husband for estimated support (approval credits her balance, she records
+// spending from it and returns any leftover); owner sees her remaining
+// balance and may top it up by transfer; full movement ledger for parents.
+assert.deepEqual(C.emptyState().wifeAllowanceMovements,[]); // 1
+assert.deepEqual(C.emptyState().wifeSupportRequests,[]); // 2
+assert.equal(C.canRecordWifeSpend(wife),true); // 3 wife records her own spend
+assert.equal(C.canRecordWifeSpend(owner),false); // 4
+assert.equal(C.canRequestWifeSupport(wife),true); // 5 wife raises support request
+assert.equal(C.canRequestWifeSupport(son),false); // 6
+assert.equal(C.canTopUpWifeAllowance(owner),true); // 7 husband tops up by transfer
+assert.equal(C.canTopUpWifeAllowance(wife),false); // 8
+assert.equal(C.validMoneyAmount(250),true); // 9
+assert.equal(C.validMoneyAmount(0),false); // 10
+assert.equal(C.validWifeSupportRequest({reason:'مقاضي بيت',estimatedAmount:400}),true); // 11 reason + estimated amount
+assert.equal(C.validWifeSupportRequest({reason:'',estimatedAmount:400}),false); // 12
+assert.equal(C.validWifeSupportRequest({reason:'مقاضي',estimatedAmount:0}),false); // 13
+const sup={id:'sup1',reason:'مقاضي بيت إضافية',estimatedAmount:400,status:'pending',createdBy:'w'};
+assert.equal(C.canDecideWifeSupport(owner,sup),true); // 14 husband approves or rejects
+assert.equal(C.canDecideWifeSupport(wife,sup),false); // 15
+const mst=C.emptyState();mst.members=fundFam;mst.wifeAllowance={amount:1000,period:'monthly'};mst.budget={monthly:3000,months:{}};
+mst.wifeSupportRequests=[{...sup,status:'approved',approvedAmount:400,decidedBy:'o'}];
+mst.expenses=[{id:'e1',title:'طلب ابن',amount:300,date:'2026-12-10',fundingSource:'wifeAllowance',recordedBy:'w'}];
+mst.wifeAllowanceMovements=[
+ {id:'m1',type:'supportCredit',amount:400,title:sup.reason,date:'2026-12-11',createdBy:'o',supportRequestId:'sup1'},
+ {id:'m2',type:'wifeSpend',amount:250,title:'مقاضي بيت',date:'2026-12-12',createdBy:'w',supportRequestId:'sup1'},
+ {id:'m3',type:'wifeSpend',amount:100,title:'مقاضي من مصروفها',date:'2026-12-13',createdBy:'w',supportRequestId:null},
+ {id:'m4',type:'ownerTopUp',amount:200,title:'دعم رصيدها',date:'2026-12-14',createdBy:'o'},
+ {id:'m5',type:'supportReturn',amount:150,title:sup.reason,date:'2026-12-15',createdBy:'w',supportRequestId:'sup1'},
+ {id:'m6',type:'wifeSpend',amount:999,title:'شهر سابق',date:'2026-11-15',createdBy:'w',supportRequestId:null}];
+const ssum=C.wifeSupportSummary(mst,mst.wifeSupportRequests[0]);
+assert.equal(ssum.approvedAmount,400); // 16
+assert.equal(ssum.spent,250); // 17 spent from the approved support
+assert.equal(ssum.returned,150); // 18 leftover returned to husband
+assert.equal(ssum.outstanding,0); // 19 nothing left in her hand from support
+const msum=C.wifeAllowanceSummary(mst,'2026-12-23');
+assert.equal(msum.supportCredits,400); // 20 approval credited her balance
+assert.equal(msum.topUps,200); // 21 husband transfer credited her balance
+assert.equal(msum.credits,600); // 22
+assert.equal(msum.returns,150); // 23 return deducted from her balance
+assert.equal(msum.wifeSpend,350); // 24 her grocery spend this period only
+assert.equal(msum.childRequestSpent,300); // 25 mother-approved child requests
+assert.equal(msum.spent,650); // 26 total deducted spend, no double count
+assert.equal(msum.remaining,800); // 27 1000 + 600 - 150 - 650
+assert.equal(C.budgetSummary(mst,'2026-12').spent,0); // 28 her ledger never double-counts household budget
+const ledger=C.wifeAllowanceLedger(mst);
+assert.equal(ledger.length,7); // 29 movements + child-request expense in one ledger
+assert.equal(ledger[0].id,'m5'); // 30 newest first
+assert.equal(ledger.find(x=>x.id==='m1').signedAmount,400); // 31 credit is positive
+assert.equal(ledger.find(x=>x.id==='e1').type,'childRequestSpend'); // 32
+assert.equal(ledger.find(x=>x.id==='e1').signedAmount,-300); // 33 deduction is negative
+mst.wifeSupportRequests[0].status='approved';
+mst.wifeAllowanceMovements=mst.wifeAllowanceMovements.filter(x=>x.id!=='m5');
+assert.equal(C.wifeSupportSummary(mst,mst.wifeSupportRequests[0]).outstanding,150); // 34 leftover before return
+assert.equal(C.canReturnWifeSupport(mst,wife,mst.wifeSupportRequests[0]),true); // 35 wife returns leftover
+assert.equal(C.canReturnWifeSupport(mst,owner,mst.wifeSupportRequests[0]),false); // 36
+assert.equal(C.validWifeSupportReturn(mst,mst.wifeSupportRequests[0],150),true); // 37 return up to outstanding
+assert.equal(C.validWifeSupportReturn(mst,mst.wifeSupportRequests[0],151),false); // 38 never return more than leftover
+assert.equal(C.validWifeSpend(mst,{title:'مقاضي',amount:150,supportRequestId:'sup1'}),true); // 39 spend up to support leftover
+assert.equal(C.validWifeSpend(mst,{title:'مقاضي',amount:151,supportRequestId:'sup1'}),false); // 40
+assert.equal(C.validWifeSpend(mst,{title:'مقاضي من مصروفها',amount:500,supportRequestId:null}),true); // 41 own allowance spend
+assert.equal(C.validWifeSpend(mst,{title:'',amount:50,supportRequestId:null}),false); // 42 title required
+mst.wifeAllowance={amount:null,period:'monthly'};
+assert.equal(C.wifeAllowanceSummary(mst,'2026-12-23').remaining,null); // 43 unset base allowance shows --, movements still ledgered
+
+console.log('family-portal core tests: 243/243 passed');

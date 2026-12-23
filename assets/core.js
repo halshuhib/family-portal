@@ -2,7 +2,7 @@
 const FamilyCore=(()=>{
  const ROLES={owner:'مدير العائلة',wife:'الزوجة — شريكة إدارة البيت',son:'الابن',daughter:'الابنة'};
  const DEFAULT_SETTINGS={wifePartner:true,wifeSections:{tasks:true,shopping:true,events:true},childCanAddShopping:true,childCanAddTask:true,childSeesFamilyEvents:true};
- function emptyState(){return{version:'0.9.0',members:[],salary:null,tasks:[],shopping:[],events:[],messages:[],requests:[],expenses:[],budget:{monthly:null,months:{}},wifeAllowance:{amount:null,period:'monthly'},reward:{description:'',targetPoints:null},settings:structuredClone(DEFAULT_SETTINGS),audit:[]};}
+ function emptyState(){return{version:'0.10.0',members:[],salary:null,tasks:[],shopping:[],events:[],messages:[],requests:[],expenses:[],budget:{monthly:null,months:{}},wifeAllowance:{amount:null,period:'monthly'},wifeAllowanceMovements:[],wifeSupportRequests:[],reward:{description:'',targetPoints:null},settings:structuredClone(DEFAULT_SETTINGS),audit:[]};}
  function isParent(m){return m&&(m.role==='owner'||m.role==='wife');}
  function can(m,action,settings=DEFAULT_SETTINGS){
   if(!m)return false; if(m.role==='owner')return true;
@@ -109,9 +109,46 @@ const FamilyCore=(()=>{
   if(period==='weekly'){const start=new Date(d);start.setUTCDate(d.getUTCDate()-d.getUTCDay());const end=new Date(start);end.setUTCDate(start.getUTCDate()+6);return{period:'weekly',key:'week-'+iso(start),start:iso(start),end:iso(end),label:'الأسبوع من '+iso(start)+' إلى '+iso(end)};}
   const start=new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),1));const end=new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,0));return{period:'monthly',key:iso(start).slice(0,7),start:iso(start),end:iso(end),label:'شهر '+iso(start).slice(0,7)};}
  function wifeAllowanceSummary(state,dateStr){const cfg=state.wifeAllowance||{};const period=['weekly','monthly'].includes(cfg.period)?cfg.period:'monthly';const amount=num(cfg.amount);const range=allowancePeriod(dateStr,period);
-  const spent=range?(state.expenses||[]).filter(e=>!e.archived&&expenseFundingSource(e)==='wifeAllowance'&&e.date>=range.start&&e.date<=range.end).reduce((a,e)=>a+(Number(e.amount)||0),0):0;
+  const inRange=d=>!!range&&d>=range.start&&d<=range.end;
+  const childRequestSpent=(state.expenses||[]).filter(e=>!e.archived&&expenseFundingSource(e)==='wifeAllowance'&&inRange(e.date)).reduce((a,e)=>a+(Number(e.amount)||0),0);
+  const moves=(state.wifeAllowanceMovements||[]).filter(x=>!x.archived&&inRange(x.date));
+  const sumType=t=>moves.filter(x=>x.type===t).reduce((a,x)=>a+(Number(x.amount)||0),0);
+  const wifeSpend=sumType('wifeSpend'),supportCredits=sumType('supportCredit'),topUps=sumType('ownerTopUp'),returns=sumType('supportReturn');
+  const credits=supportCredits+topUps,spent=childRequestSpent+wifeSpend;
   const committed=(state.requests||[]).filter(r=>!r.archived&&r.costType==='paid'&&r.status==='approved'&&requestFundingSource(r,state.members)==='wifeAllowance').reduce((a,r)=>a+(Number(r.estimatedCost)||0),0);
-  return{amount,period,range,spent:round2(spent),committed:round2(committed),remaining:amount===null?null:round2(amount-spent),remainingAfterCommitted:amount===null?null:round2(amount-spent-committed)};}
+  const remaining=amount===null?null:round2(amount+credits-returns-spent);
+  return{amount,period,range,spent:round2(spent),childRequestSpent:round2(childRequestSpent),wifeSpend:round2(wifeSpend),credits:round2(credits),supportCredits:round2(supportCredits),topUps:round2(topUps),returns:round2(returns),committed:round2(committed),remaining,remainingAfterCommitted:remaining===null?null:round2(remaining-committed)};}
+ // --- Wife allowance movements, support requests and owner top-ups (v0.10.0) ---
+ // The wife may spend from her own allowance on household groceries, or ask
+ // her husband for estimated financial support: approval credits her balance,
+ // she records spending from that support, and any leftover she returns is
+ // deducted from her balance and handed back to him. The head of family sees
+ // her remaining balance and may top it up by a transfer. Every movement is
+ // kept in one ledger for both parents; child-request purchases already
+ // recorded as wifeAllowance expenses appear in the same ledger without
+ // being counted twice. Support/top-up money is tracked in her ledger only,
+ // so it is never double-counted in the household budget.
+ const WIFE_MOVEMENT_LABELS={wifeSpend:'صرف الزوجة من مصروفها على مقاضي البيت',supportCredit:'دعم مالي معتمد من الزوج',supportReturn:'إرجاع متبقي دعم إلى الزوج',ownerTopUp:'دعم رصيد الزوجة بتحويل من الزوج',childRequestSpend:'شراء طلب ابن اعتمدته الأم'};
+ function validMoneyAmount(v){const n=Number(v);return isFinite(n)&&n>0;}
+ function canRecordWifeSpend(m){return !!m&&m.role==='wife';}
+ function canRequestWifeSupport(m){return !!m&&m.role==='wife';}
+ function canDecideWifeSupport(m,r){return !!m&&m.role==='owner'&&!!r&&!r.archived&&r.status==='pending';}
+ function canTopUpWifeAllowance(m){return !!m&&m.role==='owner';}
+ function validWifeSupportRequest(r){return !!r&&!!String(r.reason||'').trim()&&validMoneyAmount(r.estimatedAmount);}
+ function wifeSupportSummary(state,r){if(!r)return null;const approvedAmount=r.status==='approved'||r.status==='settled'?Number(r.approvedAmount??r.estimatedAmount)||0:0;
+  const moves=(state.wifeAllowanceMovements||[]).filter(x=>!x.archived&&x.supportRequestId===r.id);
+  const spent=moves.filter(x=>x.type==='wifeSpend').reduce((a,x)=>a+(Number(x.amount)||0),0);
+  const returned=moves.filter(x=>x.type==='supportReturn').reduce((a,x)=>a+(Number(x.amount)||0),0);
+  return{approvedAmount:round2(approvedAmount),spent:round2(spent),returned:round2(returned),outstanding:round2(Math.max(0,approvedAmount-spent-returned))};}
+ function canReturnWifeSupport(state,m,r){return !!m&&m.role==='wife'&&!!r&&!r.archived&&r.status==='approved'&&wifeSupportSummary(state,r).outstanding>0;}
+ function validWifeSupportReturn(state,r,amount){return !!r&&r.status==='approved'&&validMoneyAmount(amount)&&Number(amount)<=wifeSupportSummary(state,r).outstanding+0.001;}
+ function validWifeSpend(state,spend){if(!spend||!String(spend.title||'').trim()||!validMoneyAmount(spend.amount))return false;
+  if(!spend.supportRequestId)return true;
+  const r=(state.wifeSupportRequests||[]).find(x=>x.id===spend.supportRequestId);
+  return !!r&&r.status==='approved'&&Number(spend.amount)<=wifeSupportSummary(state,r).outstanding+0.001;}
+ function wifeAllowanceLedger(state){const moves=(state.wifeAllowanceMovements||[]).filter(x=>!x.archived).map(x=>({id:x.id,type:x.type,label:WIFE_MOVEMENT_LABELS[x.type]||x.type,title:x.title||x.reason||'',amount:round2(Number(x.amount)||0),signedAmount:round2((x.type==='supportCredit'||x.type==='ownerTopUp'?1:-1)*(Number(x.amount)||0)),date:x.date,createdBy:x.createdBy||null,supportRequestId:x.supportRequestId||null}));
+  const childSpends=(state.expenses||[]).filter(e=>!e.archived&&expenseFundingSource(e)==='wifeAllowance').map(e=>({id:e.id,type:'childRequestSpend',label:WIFE_MOVEMENT_LABELS.childRequestSpend,title:e.title||'',amount:round2(Number(e.amount)||0),signedAmount:round2(-(Number(e.amount)||0)),date:e.date,createdBy:e.recordedBy||e.approvedBy||null,supportRequestId:null,requestId:e.requestId||null}));
+  return [...moves,...childSpends].sort((a,b)=>String(b.date).localeCompare(String(a.date))||String(b.id).localeCompare(String(a.id)));}
  // --- Task WhatsApp alerts + in-portal due alerts (v0.8.0) ---
  // WhatsApp is manual only: the portal prepares the message and an optional
  // wa.me link; the assigner copies or opens it and sends it themself.
@@ -133,6 +170,6 @@ const FamilyCore=(()=>{
   return{subject:'مهمة جديدة: '+String(task.title||'').trim(),body:lines.join('\n')};}
  function activeAssignedTasks(tasks,member){return (tasks||[]).filter(t=>!!member&&t.assigneeId===member.id&&!t.archived&&(t.status==='new'||t.status==='returned'));}
  function taskDueAlerts(tasks,member,todayStr){const t=parseDate(todayStr);if(!t||!member)return[];return activeAssignedTasks(tasks,member).map(task=>{const d=parseDate(task.dueDate);if(!d)return null;const daysUntil=Math.round((d-t)/86400000);if(daysUntil>1)return null;const kind=daysUntil<0?'overdue':daysUntil===0?'today':'tomorrow';const label=daysUntil<0?'متأخرة منذ '+Math.abs(daysUntil)+(Math.abs(daysUntil)===1?' يوم':' أيام'):daysUntil===0?'موعدها اليوم':'موعدها غدًا — تنبيه قبل الموعد';return{...task,daysUntil,kind,label};}).filter(Boolean).sort((a,b)=>a.daysUntil-b.daysUntil||String(a.title).localeCompare(String(b.title)));}
- return{ROLES,DEFAULT_SETTINGS,AGE_BANDS,emptyState,isParent,isChild,can,visibleTask,visibleEvent,duplicateShopping,todayItems,normalizePhone,normalizeEmail,validPhone,validEmail,findByLogin,duplicateMember,normalizeName,ownerMember,isChildRole,childFirstName,displayName,memberNameForRole,validateMemberName,canOwnerCorrectMember,validateMemberCorrection,applyMemberCorrection,validateContactUpdate,applyContactUpdate,canUpdateOwnContact,canOwnerUpdateContact,validNewPassword,whatsappMessage,canMail,mailRecipients,visibleMail,unreadMail,validBirthDate,ageFromBirthDate,formatAge,canSeeBirthDate,upcomingBirthdays,canSeeSalary,salaryDateForMonth,nextSalaryDate,salaryCountdown,salaryTotals,ageBand,canAssignTask,canClaimTask,canApproveTask,monthKeyOf,taskPointsInMonth,approvedTasksInMonth,pointsMonths,rewardAchieved,validRequest,visibleRequest,canDecideRequest,canPurchaseRequest,budgetForMonth,budgetSummary,fundingSourceForApprover,requestFundingSource,expenseFundingSource,fundingSourceLabel,canSetWifeAllowance,validWifeAllowance,allowancePeriod,wifeAllowanceSummary,whatsappPhone,taskWhatsappMessage,whatsappLink,taskAssignmentMail,activeAssignedTasks,taskDueAlerts};
+ return{ROLES,DEFAULT_SETTINGS,AGE_BANDS,emptyState,isParent,isChild,can,visibleTask,visibleEvent,duplicateShopping,todayItems,normalizePhone,normalizeEmail,validPhone,validEmail,findByLogin,duplicateMember,normalizeName,ownerMember,isChildRole,childFirstName,displayName,memberNameForRole,validateMemberName,canOwnerCorrectMember,validateMemberCorrection,applyMemberCorrection,validateContactUpdate,applyContactUpdate,canUpdateOwnContact,canOwnerUpdateContact,validNewPassword,whatsappMessage,canMail,mailRecipients,visibleMail,unreadMail,validBirthDate,ageFromBirthDate,formatAge,canSeeBirthDate,upcomingBirthdays,canSeeSalary,salaryDateForMonth,nextSalaryDate,salaryCountdown,salaryTotals,ageBand,canAssignTask,canClaimTask,canApproveTask,monthKeyOf,taskPointsInMonth,approvedTasksInMonth,pointsMonths,rewardAchieved,validRequest,visibleRequest,canDecideRequest,canPurchaseRequest,budgetForMonth,budgetSummary,fundingSourceForApprover,requestFundingSource,expenseFundingSource,fundingSourceLabel,canSetWifeAllowance,validWifeAllowance,allowancePeriod,wifeAllowanceSummary,WIFE_MOVEMENT_LABELS,validMoneyAmount,canRecordWifeSpend,canRequestWifeSupport,canDecideWifeSupport,canTopUpWifeAllowance,validWifeSupportRequest,wifeSupportSummary,canReturnWifeSupport,validWifeSupportReturn,validWifeSpend,wifeAllowanceLedger,whatsappPhone,taskWhatsappMessage,whatsappLink,taskAssignmentMail,activeAssignedTasks,taskDueAlerts};
 })();
 if(typeof module!=='undefined')module.exports=FamilyCore;

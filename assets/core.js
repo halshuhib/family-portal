@@ -2,7 +2,7 @@
 const FamilyCore=(()=>{
  const ROLES={owner:'مدير العائلة',wife:'الزوجة — شريكة إدارة البيت',son:'الابن',daughter:'الابنة'};
  const DEFAULT_SETTINGS={wifePartner:true,wifeSections:{tasks:true,shopping:true,events:true},childCanAddShopping:true,childCanAddTask:true,childSeesFamilyEvents:true};
- function emptyState(){return{version:'0.5.0',members:[],salary:null,tasks:[],shopping:[],events:[],messages:[],requests:[],expenses:[],budget:{monthly:null,months:{}},reward:{description:'',targetPoints:null},settings:structuredClone(DEFAULT_SETTINGS),audit:[]};}
+ function emptyState(){return{version:'0.6.0',members:[],salary:null,tasks:[],shopping:[],events:[],messages:[],requests:[],expenses:[],budget:{monthly:null,months:{}},reward:{description:'',targetPoints:null},settings:structuredClone(DEFAULT_SETTINGS),audit:[]};}
  function isParent(m){return m&&(m.role==='owner'||m.role==='wife');}
  function can(m,action,settings=DEFAULT_SETTINGS){
   if(!m)return false; if(m.role==='owner')return true;
@@ -20,6 +20,12 @@ const FamilyCore=(()=>{
  function validEmail(v){return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizeEmail(v));}
  function findByLogin(members,identifier){const id=String(identifier||'').trim();const phone=normalizePhone(id),email=normalizeEmail(id);return members.find(m=>(phone&&normalizePhone(m.phone)===phone)||(email&&normalizeEmail(m.email)===email))||null;}
  function duplicateMember(members,phone,email,exceptId){const ph=normalizePhone(phone),em=normalizeEmail(email);return members.some(m=>m.id!==exceptId&&((ph&&normalizePhone(m.phone)===ph)||(em&&normalizeEmail(m.email)===em)));}
+ // --- Member data update (v0.6.0): password, email and phone only ---
+ function validateContactUpdate(members,memberId,phone,email){if(!members.some(m=>m.id===memberId))return 'member-not-found';if(!validPhone(phone))return 'invalid-phone';if(!validEmail(email))return 'invalid-email';if(duplicateMember(members,phone,email,memberId))return 'duplicate';return null;}
+ function applyContactUpdate(members,memberId,phone,email){if(validateContactUpdate(members,memberId,phone,email))return null;const m=members.find(x=>x.id===memberId);m.phone=normalizePhone(phone);m.email=normalizeEmail(email);return m;}
+ function canUpdateOwnContact(actor,targetId){return !!actor&&actor.id===targetId;}
+ function canOwnerUpdateContact(actor,target){return !!actor&&actor.role==='owner'&&!!target&&target.id!==actor.id;}
+ function validNewPassword(newPass,currentPass){return typeof newPass==='string'&&newPass.length>=8&&newPass!==currentPass;}
  function whatsappMessage(member,tempPassword,url){return 'السلام عليكم '+member.name+'، أنشأت لك حسابًا في بوابة عائلتنا: '+url+'\nالدخول برقم جوالك '+normalizePhone(member.phone)+' أو بريدك '+normalizeEmail(member.email)+'\nكلمة المرور المؤقتة: '+tempPassword+'\nعند أول دخول سيطلب منك تغييرها إلى كلمة مرور خاصة بك.';}
  function canMail(sender,recipient){if(!sender||!recipient||sender.id===recipient.id)return false;if(isParent(sender))return true;return isParent(recipient);}
  function mailRecipients(sender,members){return members.filter(x=>canMail(sender,x));}
@@ -77,6 +83,6 @@ const FamilyCore=(()=>{
  function canPurchaseRequest(m,r){return isParent(m)&&!!r&&r.costType==='paid'&&r.status==='approved';}
  function budgetForMonth(budget,monthKey){if(!budget)return null;const override=budget.months?num(budget.months[monthKey]):null;return override!==null?override:num(budget.monthly);}
  function budgetSummary(state,monthKey){const budget=budgetForMonth(state.budget,monthKey);const spent=(state.expenses||[]).filter(e=>!e.archived&&monthKeyOf(e.date)===monthKey).reduce((a,e)=>a+(Number(e.amount)||0),0);const committed=(state.requests||[]).filter(r=>!r.archived&&r.costType==='paid'&&r.status==='approved').reduce((a,r)=>a+(Number(r.estimatedCost)||0),0);return{budget,spent,committed,remaining:budget===null?null:budget-spent,remainingAfterCommitted:budget===null?null:budget-spent-committed};}
- return{ROLES,DEFAULT_SETTINGS,AGE_BANDS,emptyState,isParent,isChild,can,visibleTask,visibleEvent,duplicateShopping,todayItems,normalizePhone,normalizeEmail,validPhone,validEmail,findByLogin,duplicateMember,whatsappMessage,canMail,mailRecipients,visibleMail,unreadMail,validBirthDate,ageFromBirthDate,formatAge,canSeeBirthDate,upcomingBirthdays,canSeeSalary,salaryDateForMonth,nextSalaryDate,salaryCountdown,salaryTotals,ageBand,canAssignTask,canClaimTask,canApproveTask,monthKeyOf,taskPointsInMonth,approvedTasksInMonth,pointsMonths,rewardAchieved,validRequest,visibleRequest,canDecideRequest,canPurchaseRequest,budgetForMonth,budgetSummary};
+ return{ROLES,DEFAULT_SETTINGS,AGE_BANDS,emptyState,isParent,isChild,can,visibleTask,visibleEvent,duplicateShopping,todayItems,normalizePhone,normalizeEmail,validPhone,validEmail,findByLogin,duplicateMember,validateContactUpdate,applyContactUpdate,canUpdateOwnContact,canOwnerUpdateContact,validNewPassword,whatsappMessage,canMail,mailRecipients,visibleMail,unreadMail,validBirthDate,ageFromBirthDate,formatAge,canSeeBirthDate,upcomingBirthdays,canSeeSalary,salaryDateForMonth,nextSalaryDate,salaryCountdown,salaryTotals,ageBand,canAssignTask,canClaimTask,canApproveTask,monthKeyOf,taskPointsInMonth,approvedTasksInMonth,pointsMonths,rewardAchieved,validRequest,visibleRequest,canDecideRequest,canPurchaseRequest,budgetForMonth,budgetSummary};
 })();
 if(typeof module!=='undefined')module.exports=FamilyCore;

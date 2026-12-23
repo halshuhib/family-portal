@@ -1,7 +1,7 @@
 'use strict';
 const $=s=>document.querySelector(s), KEY='familyPortalV1', SESS='familyPortalSession';
 let state=load(), view='today', mailBox='inbox', pointsMonth='';
-function load(){try{const st=Object.assign(FamilyCore.emptyState(),JSON.parse(localStorage.getItem(KEY)||'{}'));st.messages=st.messages||[];st.salary=st.salary||null;st.requests=st.requests||[];st.expenses=st.expenses||[];st.budget=st.budget||{monthly:null,months:{}};st.reward=st.reward||{description:'',targetPoints:null};st.version='0.5.0';return st}catch{return FamilyCore.emptyState()}}
+function load(){try{const st=Object.assign(FamilyCore.emptyState(),JSON.parse(localStorage.getItem(KEY)||'{}'));st.messages=st.messages||[];st.salary=st.salary||null;st.requests=st.requests||[];st.expenses=st.expenses||[];st.budget=st.budget||{monthly:null,months:{}};st.reward=st.reward||{description:'',targetPoints:null};st.version='0.6.0';return st}catch{return FamilyCore.emptyState()}}
 function save(){localStorage.setItem(KEY,JSON.stringify(state))}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function uid(){return crypto.randomUUID?crypto.randomUUID():Date.now()+'-'+Math.random()}
@@ -13,7 +13,7 @@ function audit(action){state.audit.push({id:uid(),by:me()?.id||'setup',action,at
 function memberName(id){return state.members.find(m=>m.id===id)?.name||'--'}
 function todayStr(){return new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Riyadh'})}
 function dateLine(){const d=new Date();$('#dateLine').textContent=d.toLocaleDateString('ar-SA-u-ca-islamic-umalqura',{timeZone:'Asia/Riyadh',weekday:'long',day:'numeric',month:'long',year:'numeric'})+' • '+d.toLocaleDateString('ar-SA',{timeZone:'Asia/Riyadh',day:'numeric',month:'long',year:'numeric'})}
-function passField(id,label){return `<div class="pass-wrap"><label>${label}<input id="${id}" type="password" autocomplete="new-password" required></label><button type="button" data-eye="${id}" aria-label="إظهار كلمة المرور">عين</button></div>`}
+function passField(id,label,required=true){return `<div class="pass-wrap"><label>${label}<input id="${id}" type="password" autocomplete="new-password"${required?' required':''}></label><button type="button" data-eye="${id}" aria-label="إظهار كلمة المرور">عين</button></div>`}
 function bindEyes(){document.querySelectorAll('[data-eye]').forEach(b=>b.onclick=()=>{const i=document.getElementById(b.dataset.eye);i.type=i.type==='password'?'text':'password';b.textContent=i.type==='password'?'عين':'إخفاء'})}
 function render(){
  dateLine(); const m=me(), app=$('#app');
@@ -24,12 +24,12 @@ function render(){
  if(m.mustChangePassword){app.innerHTML=`<section class="card"><h2>غيّر كلمة المرور المؤقتة</h2><p>مرحبًا ${esc(m.name)}. كلمة المرور التي أرسلها مدير العائلة مؤقتة، ويجب تغييرها الآن إلى كلمة خاصة بك قبل دخول البوابة.</p><form id="changePass">${passField('currentPass','كلمة المرور المؤقتة الحالية')}${passField('newPass','كلمة المرور الجديدة')}${passField('newPass2','تأكيد كلمة المرور الجديدة')}<button class="primary">حفظ كلمة المرور الجديدة والدخول</button></form></section>`;bindEyes();
   $('#changePass').onsubmit=async e=>{e.preventDefault();if(await hash($('#currentPass').value)!==m.pass)return notice('كلمة المرور المؤقتة الحالية غير صحيحة.');if($('#newPass').value.length<8)return notice('كلمة المرور الجديدة قصيرة. اجعلها 8 أحرف أو أكثر.');if($('#newPass').value!==$('#newPass2').value)return notice('تأكيد كلمة المرور لا يطابق الجديدة.');if($('#newPass').value===$('#currentPass').value)return notice('اختر كلمة مرور مختلفة عن المؤقتة.');m.pass=await hash($('#newPass').value);m.mustChangePassword=false;audit('تغيير كلمة المرور المؤقتة عند أول دخول');save();notice('تم تغيير كلمة المرور. مرحبًا بك في بوابة العائلة.');render()};return}
  const pendingReq=state.requests.filter(r=>FamilyCore.visibleRequest(m,r)&&r.status==='pending').length;
- const tabs=[['today','لوحة اليوم'],['tasks','مهام الأبناء والمشاوير'],['requests','طلبات الأبناء'+(pendingReq?' ('+pendingReq+' بانتظار الاعتماد)':'')],['points','النقاط والمكافآت'],['shopping','مقاضي وطلبات'],['events','مواعيد وتذكيرات'],['mail','البريد الداخلي'+(FamilyCore.unreadMail(m,state.messages)?' ('+FamilyCore.unreadMail(m,state.messages)+' غير مقروء)':'')],['archive','المؤرشف']];if(m.role==='owner')tabs.push(['salary','راتبي'],['settings','إعدادات العائلة']);
+ const tabs=[['today','لوحة اليوم'],['tasks','مهام الأبناء والمشاوير'],['requests','طلبات الأبناء'+(pendingReq?' ('+pendingReq+' بانتظار الاعتماد)':'')],['points','النقاط والمكافآت'],['shopping','مقاضي وطلبات'],['events','مواعيد وتذكيرات'],['profile','بياناتي'],['mail','البريد الداخلي'+(FamilyCore.unreadMail(m,state.messages)?' ('+FamilyCore.unreadMail(m,state.messages)+' غير مقروء)':'')],['archive','المؤرشف']];if(m.role==='owner')tabs.push(['salary','راتبي'],['settings','إعدادات العائلة']);
  app.innerHTML=`<section class="card"><h2>مرحبًا: ${esc(m.name)}</h2><p><span class="badge">${esc(FamilyCore.ROLES[m.role])}</span>${m.birthDate?` <span class="badge">عمرك: ${esc(FamilyCore.formatAge(m.birthDate,todayStr()))}</span>`:''}</p><nav>${tabs.map(t=>`<button data-view="${t[0]}" class="${view===t[0]?'active':''}">${t[1]}</button>`).join('')}<button id="logout">تسجيل الخروج</button></nav></section><div id="body"></div>`;
  document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{view=b.dataset.view;render()});
  $('#logout').onclick=async()=>{if(await confirmBox('تسجيل الخروج','هل تريد تسجيل الخروج من بوابة العائلة؟')){sessionStorage.removeItem(SESS);render()}};
  if(view==='salary'&&m.role!=='owner')view='today';
- ({today:renderToday,tasks:renderTasks,requests:renderRequests,points:renderPoints,shopping:renderShopping,events:renderEvents,mail:renderMail,archive:renderArchive,salary:renderSalary,settings:renderSettings}[view]||renderToday)(m);
+ ({today:renderToday,tasks:renderTasks,requests:renderRequests,points:renderPoints,shopping:renderShopping,events:renderEvents,mail:renderMail,profile:renderProfile,archive:renderArchive,salary:renderSalary,settings:renderSettings}[view]||renderToday)(m);
 }
 function empty(t){return `<p class="muted">${t}</p>`}
 function renderToday(m){const d=FamilyCore.todayItems(state,m,todayStr());const bdays=FamilyCore.upcomingBirthdays(state.members,m,todayStr(),30);$('#body').innerHTML=`<div class="grid">
@@ -148,6 +148,39 @@ function renderSalary(m){if(m.role!=='owner'){view='today';return renderToday(m)
   if(!await confirmBox('حفظ بيانات الراتب','ستتحدث مكونات راتبك وإضافات وحسميات ودخل هذا الشهر ويعاد حساب إجمالي الراتب وصافي الراتب الشهري وعدّاد النزول. هل تؤكد؟'))return;
   const extras={...(state.salary&&state.salary.extras||{})};extras[mk]={deductions:vals[6],additions:vals[7],lumpSum:vals[8],overtime:vals[9],rewards:vals[10],gifts:vals[11]};
   state.salary={basic:vals[0],transportAllowance:vals[1],natureAllowance:vals[2],allowances:vals[3],retirementDeduction:vals[4],annualIncrement:vals[5],extras};audit('تحديث بيانات راتب رب الأسرة');save();notice('حُفظت بيانات الراتب وحُسب صافي الراتب الشهري تلقائيًا.');render()}}
+
+function renderProfile(m){
+ $('#body').innerHTML=`<section class="card"><h3>بياناتي — تحديث بياناتي</h3>
+ <p>الاسم: <strong>${esc(m.name)}</strong> • الدور: ${esc(FamilyCore.ROLES[m.role])}${m.birthDate?' • تاريخ الميلاد: '+esc(m.birthDate)+' • العمر: '+esc(FamilyCore.formatAge(m.birthDate,todayStr())):''}</p>
+ <p class="muted">تحديث البيانات يكون فقط بتغيير كلمة المرور والبريد الإلكتروني ورقم الجوال. الاسم وتاريخ الميلاد والدور لا تُعدّل من هنا. يلزم إدخال كلمة مرورك الحالية للتحقق قبل أي تغيير.</p>
+ <form id="profileForm">
+ <label>رقم الجوال<input id="pPhone" inputmode="tel" required autocomplete="tel" placeholder="05xxxxxxxx" value="${esc(m.phone||'')}"></label>
+ <label>البريد الإلكتروني<input id="pEmail" type="email" required autocomplete="email" value="${esc(m.email||'')}"></label>
+ ${passField('pCurrent','كلمة المرور الحالية (للتحقق)')}
+ ${passField('pNew','كلمة مرور جديدة (اتركها فارغة إن لم ترد تغييرها)',false)}
+ ${passField('pNew2','تأكيد كلمة المرور الجديدة',false)}
+ <button class="primary">حفظ تحديث بياناتي</button></form></section>`;bindEyes();
+ $('#profileForm').onsubmit=async e=>{e.preventDefault();
+  const phone=FamilyCore.normalizePhone($('#pPhone').value),email=FamilyCore.normalizeEmail($('#pEmail').value);
+  const current=$('#pCurrent').value,newPass=$('#pNew').value,newPass2=$('#pNew2').value;
+  if(!FamilyCore.canUpdateOwnContact(m,m.id))return notice('لا يمكنك تحديث بيانات غيرك من هنا.');
+  const err=FamilyCore.validateContactUpdate(state.members,m.id,phone,email);
+  if(err==='invalid-phone')return notice('رقم الجوال غير صحيح. أدخل رقمًا سعوديًا يبدأ بـ05.');
+  if(err==='invalid-email')return notice('البريد الإلكتروني غير صحيح.');
+  if(err==='duplicate')return notice('رقم الجوال أو البريد مسجل لفرد آخر أصلًا.');
+  if(err)return notice('تعذر تحديث البيانات. حدّث الصفحة وحاول مرة أخرى.');
+  if(await hash(current)!==m.pass)return notice('كلمة المرور الحالية غير صحيحة، فلم يتغير شيء.');
+  if(newPass||newPass2){
+   if(!FamilyCore.validNewPassword(newPass,current))return notice('كلمة المرور الجديدة يجب أن تكون 8 أحرف أو أكثر ومختلفة عن الحالية.');
+   if(newPass!==newPass2)return notice('تأكيد كلمة المرور لا يطابق الجديدة.');
+  }
+  const changes=[];if(phone!==FamilyCore.normalizePhone(m.phone))changes.push('رقم الجوال');if(email!==FamilyCore.normalizeEmail(m.email))changes.push('البريد الإلكتروني');if(newPass)changes.push('كلمة المرور');
+  if(!changes.length)return notice('لا تغيير لتحديثه. عدّل الجوال أو البريد أو أدخل كلمة مرور جديدة.');
+  if(!await confirmBox('تحديث بياناتي','سيتحدث '+changes.join(' و')+' فورًا، وسيكون الدخول بعدها بالجوال أو البريد الجديد'+(newPass?' وكلمة المرور الجديدة':'')+'. الاسم وتاريخ الميلاد والدور لن تتغير. هل تؤكد؟'))return;
+  FamilyCore.applyContactUpdate(state.members,m.id,phone,email);
+  if(newPass){m.pass=await hash(newPass);m.mustChangePassword=false;}
+  audit('تحديث فرد بياناته بنفسه: '+changes.join(' و'));save();notice('حُدّثت بياناتك: '+changes.join(' و')+'.');render()}}
+
 function renderArchive(m){const kinds=[['tasks','مهمة'],['shopping','طلب'],['events','موعد']];const rows=kinds.flatMap(([k,label])=>state[k].filter(x=>x.archived&&(k!=='tasks'||FamilyCore.visibleTask(m,{...x,archived:false},state.settings))).map(x=>`<article class="item"><h4>${esc(x.title||x.name)}</h4><p>${label} مؤرشف</p><button data-act="restore" data-kind="${k}" data-id="${x.id}">استعادة</button></article>`));
  $('#body').innerHTML=`<section class="card"><h3>المؤرشف</h3>${rows.join('')||empty('لا عناصر مؤرشفة.')}</section>`;bindActions()}
 let lastWhatsAppMessage='';
@@ -157,7 +190,7 @@ function bindWhatsApp(){const b=$('#copyWa');if(b)b.onclick=async()=>notice(awai
 function renderSettings(m){if(m.role!=='owner')return;const s=state.settings;
  $('#body').innerHTML=`<section class="card"><h3>إدخال أفراد العائلة</h3><p>أنت كرب أسرة تدخل بيانات كل فرد وتضع كلمة مرور مؤقتة ترسلها له واتساب بنفسك. عند أول دخول يُلزم بتغييرها.</p><form id="addMember"><label>الاسم<input id="mName" required></label><label>رقم الجوال<input id="mPhone" inputmode="tel" required placeholder="05xxxxxxxx"></label><label>البريد الإلكتروني<input id="mEmail" type="email" required></label><label>تاريخ الميلاد<input id="mBirthDate" type="date" max="${todayStr()}"></label><label>الدور<select id="mRole"><option value="wife">الزوجة — شريكة إدارة البيت</option><option value="son">الابن</option><option value="daughter">الابنة</option></select></label>${passField('mPass','كلمة المرور المؤقتة')}<button class="primary">إنشاء حساب الفرد</button></form><div id="waOut">${whatsappBox()}</div>
  <h4>أفراد العائلة</h4>${state.members.map(x=>`<p>${esc(x.name)} — ${esc(FamilyCore.ROLES[x.role])} — ${esc(x.phone||'--')} — ${esc(x.email||'--')}${x.birthDate?` — تاريخ الميلاد: ${esc(x.birthDate)} — العمر: ${esc(FamilyCore.formatAge(x.birthDate,todayStr()))}`:' — تاريخ الميلاد: --'}${x.mustChangePassword?' — بانتظار تغيير كلمة المرور المؤقتة':''}</p>`).join('')}</section>
- <section class="card"><h3>تعديل بيانات فرد وتاريخ ميلاده</h3><form id="editMember"><label>الفرد<select id="eMember">${state.members.map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select></label><label>الاسم<input id="eName" required></label><label>رقم الجوال<input id="ePhone" inputmode="tel" required placeholder="05xxxxxxxx"></label><label>البريد الإلكتروني<input id="eEmail" type="email" required></label><label>تاريخ الميلاد<input id="eBirthDate" type="date" max="${todayStr()}"></label><button class="primary">حفظ التعديل</button></form></section>
+ <section class="card"><h3>تحديث جوال وبريد فرد</h3><p class="muted">كرب أسرة تستطيع تحديث رقم جوال وبريد أفراد عائلتك وإعادة تعيين كلماتهم المؤقتة أدناه. الاسم وتاريخ الميلاد والدور لا تُعدّل من تحديث البيانات، وكل فرد يستطيع تحديث جواله وبريده وكلمة مروره بنفسه من تبويب «بياناتي».</p><form id="editMember"><label>الفرد<select id="eMember">${state.members.filter(x=>x.role!=='owner').map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select></label><label>رقم الجوال<input id="ePhone" inputmode="tel" required placeholder="05xxxxxxxx"></label><label>البريد الإلكتروني<input id="eEmail" type="email" required></label><button class="primary">حفظ تحديث الجوال والبريد</button></form></section>
  <section class="card"><h3>إعادة تعيين كلمة مرور فرد</h3><p>ضع كلمة مؤقتة جديدة وأرسلها له واتساب، وسيُلزم بتغييرها عند دخوله التالي.</p><form id="resetPass"><label>الفرد<select id="rMember">${state.members.filter(x=>x.role!=='owner').map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select></label>${passField('rPass','كلمة المرور المؤقتة الجديدة')}<button class="primary">إعادة التعيين</button></form></section>
  <section class="card"><h3>الصلاحيات الافتراضية القابلة للتعديل</h3><form id="perms">
  <label><input type="checkbox" id="wifePartner" ${s.wifePartner?'checked':''}> زوجتي شريكة إدارة بيت</label>
@@ -172,14 +205,16 @@ function renderSettings(m){if(m.role!=='owner')return;const s=state.settings;
   if(birthDate&&!FamilyCore.validBirthDate(birthDate,todayStr()))return notice('تاريخ الميلاد غير صحيح.');
   if(FamilyCore.duplicateMember(state.members,phone,email))return notice('رقم الجوال أو البريد مسجل لفرد آخر أصلًا.');
   const u={id:uid(),name,phone,email,pass:await hash(temp),role:$('#mRole').value,birthDate:birthDate||'',mustChangePassword:true};state.members.push(u);audit('إنشاء حساب فرد من مدير العائلة');save();lastWhatsAppMessage=FamilyCore.whatsappMessage(u,temp,location.href);notice('أُنشئ حساب '+name+'. انسخ رسالة واتساب وأرسلها له.');render()};
- const fillEdit=()=>{const u=state.members.find(x=>x.id===$('#eMember').value);if(!u)return;$('#eName').value=u.name||'';$('#ePhone').value=u.phone||'';$('#eEmail').value=u.email||'';$('#eBirthDate').value=u.birthDate||''};$('#eMember').onchange=fillEdit;fillEdit();
- $('#editMember').onsubmit=async e=>{e.preventDefault();const u=state.members.find(x=>x.id===$('#eMember').value);if(!u)return;const phone=FamilyCore.normalizePhone($('#ePhone').value),email=FamilyCore.normalizeEmail($('#eEmail').value),birthDate=$('#eBirthDate').value;
-  if(!FamilyCore.validPhone(phone))return notice('رقم الجوال غير صحيح. أدخل رقمًا سعوديًا يبدأ بـ05.');
-  if(!FamilyCore.validEmail(email))return notice('البريد الإلكتروني غير صحيح.');
-  if(birthDate&&!FamilyCore.validBirthDate(birthDate,todayStr()))return notice('تاريخ الميلاد غير صحيح.');
-  if(FamilyCore.duplicateMember(state.members,phone,email,u.id))return notice('رقم الجوال أو البريد مسجل لفرد آخر أصلًا.');
-  if(!await confirmBox('تعديل بيانات فرد','ستتحدث بيانات '+u.name+' وتاريخ ميلاده وعمره المحسوب فورًا. هل تؤكد؟'))return;
-  u.name=$('#eName').value.trim();u.phone=phone;u.email=email;u.birthDate=birthDate||'';audit('تعديل بيانات فرد وتاريخ ميلاده');save();notice('حُفظت بيانات '+u.name+(u.birthDate?'، وعمره الآن '+FamilyCore.formatAge(u.birthDate,todayStr())+'.':'.'));render()};
+ const fillEdit=()=>{const u=state.members.find(x=>x.id===$('#eMember').value);if(!u)return;$('#ePhone').value=u.phone||'';$('#eEmail').value=u.email||''};$('#eMember').onchange=fillEdit;fillEdit();
+ $('#editMember').onsubmit=async e=>{e.preventDefault();const u=state.members.find(x=>x.id===$('#eMember').value);if(!u)return notice('أضف فردًا أولًا ثم حدّث جواله وبريده.');if(!FamilyCore.canOwnerUpdateContact(m,u))return notice('تحديث جوال وبريد الأفراد لرب الأسرة فقط، وبياناتك أنت من تبويب بياناتي.');
+  const phone=FamilyCore.normalizePhone($('#ePhone').value),email=FamilyCore.normalizeEmail($('#eEmail').value);
+  const err=FamilyCore.validateContactUpdate(state.members,u.id,phone,email);
+  if(err==='invalid-phone')return notice('رقم الجوال غير صحيح. أدخل رقمًا سعوديًا يبدأ بـ05.');
+  if(err==='invalid-email')return notice('البريد الإلكتروني غير صحيح.');
+  if(err==='duplicate')return notice('رقم الجوال أو البريد مسجل لفرد آخر أصلًا.');
+  if(err)return notice('تعذر تحديث البيانات. حدّث الصفحة وحاول مرة أخرى.');
+  if(!await confirmBox('تحديث جوال وبريد فرد','سيتحدث رقم جوال وبريد '+u.name+' فورًا ويكون دخوله بهما بعدها. الاسم وتاريخ الميلاد والدور وكلمة المرور لن تتغير. هل تؤكد؟'))return;
+  FamilyCore.applyContactUpdate(state.members,u.id,phone,email);audit('تحديث رب الأسرة جوال وبريد فرد');save();notice('حُدّث جوال وبريد '+u.name+'.');render()};
  $('#resetPass').onsubmit=async e=>{e.preventDefault();const u=state.members.find(x=>x.id===$('#rMember').value);if(!u)return notice('أضف فردًا أولًا ثم أعد تعيين كلمة مروره.');const temp=$('#rPass').value;if(temp.length<8)return notice('كلمة المرور المؤقتة قصيرة. اجعلها 8 أحرف أو أكثر.');if(!await confirmBox('إعادة تعيين كلمة مرور','ستتوقف كلمة مرور '+u.name+' الحالية فورًا وتلزمه المؤقتة الجديدة عند الدخول. هل تؤكد؟'))return;u.pass=await hash(temp);u.mustChangePassword=true;audit('إعادة تعيين كلمة مرور فرد');save();lastWhatsAppMessage=FamilyCore.whatsappMessage(u,temp,location.href);notice('أُعيد تعيين كلمة مرور '+u.name+'. انسخ رسالة واتساب وأرسلها له.');render()};
  $('#perms').onsubmit=async e=>{e.preventDefault();if(!await confirmBox('تعديل الصلاحيات','ستتغير صلاحيات زوجتك وأبنائك فورًا. هل تؤكد؟'))return;s.wifePartner=$('#wifePartner').checked;s.childCanAddShopping=$('#childShopping').checked;s.childSeesFamilyEvents=$('#childEvents').checked;audit('تعديل الصلاحيات');save();notice('حُفظت الصلاحيات.');render()}}
 const theme=$('#theme');theme.value=localStorage.getItem('familyPortalTheme')||'sky';document.body.dataset.theme=theme.value;theme.onchange=()=>{document.body.dataset.theme=theme.value;localStorage.setItem('familyPortalTheme',theme.value)};

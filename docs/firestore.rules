@@ -20,13 +20,21 @@ service cloud.firestore {
       match /members/{uid} {
         allow read: if isMember(familyId);
         // Owner (head of family) provisions members with phone/email and a temporary password; no public self-join.
-        allow create, update: if isOwner(familyId);
+        // Data update is phone/email only (password lives in Auth): a member updates
+        // their own contact data, the owner updates family members'; name, birth
+        // date and role can never change through a data update.
+        allow create: if isOwner(familyId);
+        allow update: if (isOwner(familyId) || request.auth.uid == uid)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['phone', 'email', 'mustChangePassword']);
         allow delete: if false;
         // Birth date is private: keep it in members/{uid}/private/profile, readable
         // only by parents or the member themself (Firestore has no field-level rules).
         match /private/{doc} {
           allow read: if isParent(familyId) || request.auth.uid == uid;
-          allow create, update: if isOwner(familyId) || request.auth.uid == uid;
+          // Birth date is entered by the owner at account creation and is not
+          // editable through member data update.
+          allow create: if isOwner(familyId);
+          allow update: if false;
           allow delete: if false;
         }
       }

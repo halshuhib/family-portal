@@ -31,9 +31,37 @@ service cloud.firestore {
         }
       }
       match /tasks/{id} {
+        // Tasks are assigned by father or mother only, classified by the child's
+        // age band; the child confirms completion, a parent approves points.
         allow read: if isParent(familyId) || (isMember(familyId) && (resource.data.assigneeId == request.auth.uid || resource.data.createdBy == request.auth.uid));
+        allow create: if isParent(familyId) && request.resource.data.createdBy == request.auth.uid;
+        allow update: if isParent(familyId) || (isMember(familyId) && resource.data.assigneeId == request.auth.uid);
+        allow delete: if false;
+      }
+      match /requests/{id} {
+        // Child requests: private ones only for the child and addressed parents,
+        // general household ones for the family. Paid requests need parent approval.
+        allow read: if isMember(familyId) && (resource.data.createdBy == request.auth.uid || request.auth.uid in resource.data.toParentIds || resource.data.scope == 'general');
         allow create: if isMember(familyId) && request.resource.data.createdBy == request.auth.uid;
-        allow update: if isParent(familyId) || (isMember(familyId) && (resource.data.assigneeId == request.auth.uid || resource.data.createdBy == request.auth.uid));
+        allow update: if isParent(familyId) && request.auth.uid in resource.data.toParentIds;
+        allow delete: if false;
+      }
+      match /expenses/{id} {
+        // Household expenses recorded when an approved paid request is bought.
+        allow read: if isParent(familyId);
+        allow create, update: if isParent(familyId);
+        allow delete: if false;
+      }
+      match /budget/{id} {
+        // Monthly household budget is set by the head of family; parents read it.
+        allow read: if isParent(familyId);
+        allow create, update: if isOwner(familyId);
+        allow delete: if false;
+      }
+      match /reward/{id} {
+        // Monthly reward and its points target, set by the parents.
+        allow read: if isMember(familyId);
+        allow create, update: if isParent(familyId);
         allow delete: if false;
       }
       match /shopping/{id} {

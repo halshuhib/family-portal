@@ -2,7 +2,7 @@
 const FamilyCore=(()=>{
  const ROLES={owner:'مدير العائلة',wife:'الزوجة — شريكة إدارة البيت',son:'الابن',daughter:'الابنة'};
  const DEFAULT_SETTINGS={wifePartner:true,wifeSections:{tasks:true,shopping:true,events:true},childCanAddShopping:true,childCanAddTask:true,childSeesFamilyEvents:true};
- function emptyState(){return{version:'0.3.0',members:[],salary:null,tasks:[],shopping:[],events:[],messages:[],settings:structuredClone(DEFAULT_SETTINGS),audit:[]};}
+ function emptyState(){return{version:'0.4.0',members:[],salary:null,tasks:[],shopping:[],events:[],messages:[],requests:[],expenses:[],budget:{monthly:null,months:{}},reward:{description:'',targetPoints:null},settings:structuredClone(DEFAULT_SETTINGS),audit:[]};}
  function isParent(m){return m&&(m.role==='owner'||m.role==='wife');}
  function can(m,action,settings=DEFAULT_SETTINGS){
   if(!m)return false; if(m.role==='owner')return true;
@@ -38,7 +38,30 @@ const FamilyCore=(()=>{
  function salaryCountdown(now){const n=now instanceof Date?now:new Date(now);if(isNaN(n))return null;const todayStr=n.toLocaleDateString('en-CA',{timeZone:'Asia/Riyadh'});const next=nextSalaryDate(todayStr);if(!next)return null;const target=new Date(next.date+'T00:00:00+03:00');const ms=Math.max(0,target-n);return{date:next.date,days:Math.floor(ms/86400000),hours:Math.floor(ms%86400000/3600000),isToday:next.isToday};}
  function num(v){const n=Number(v);return v===''||v===null||v===undefined||!isFinite(n)||n<0?null:n;}
  function salaryTotals(salary,monthKey){if(!salary)return null;const basic=num(salary.basic),allowances=num(salary.allowances),nature=num(salary.natureAllowance);const ex=(salary.extras&&salary.extras[monthKey])||{};const overtime=num(ex.overtime),rewards=num(ex.rewards),gifts=num(ex.gifts);const baseParts=[basic,allowances,nature],extraParts=[overtime,rewards,gifts];const baseTotal=baseParts.some(x=>x!==null)?baseParts.reduce((a,x)=>a+(x||0),0):null;const extraTotal=extraParts.some(x=>x!==null)?extraParts.reduce((a,x)=>a+(x||0),0):null;return{basic,allowances,natureAllowance:nature,overtime,rewards,gifts,baseTotal,extraTotal,grandTotal:baseTotal===null&&extraTotal===null?null:(baseTotal||0)+(extraTotal||0)};}
- function todayItems(state,member,dateStr){return{tasks:state.tasks.filter(t=>visibleTask(member,t,state.settings)&&t.dueDate===dateStr&&t.status!=='done'),shopping:state.shopping.filter(x=>!x.archived&&x.status!=='done'),events:state.events.filter(e=>visibleEvent(member,e,state.settings)&&e.date===dateStr)};}
- return{ROLES,DEFAULT_SETTINGS,emptyState,isParent,can,visibleTask,visibleEvent,duplicateShopping,todayItems,normalizePhone,normalizeEmail,validPhone,validEmail,findByLogin,duplicateMember,whatsappMessage,canMail,mailRecipients,visibleMail,unreadMail,validBirthDate,ageFromBirthDate,formatAge,canSeeBirthDate,upcomingBirthdays,canSeeSalary,salaryDateForMonth,nextSalaryDate,salaryCountdown,salaryTotals};
+ function todayItems(state,member,dateStr){return{tasks:state.tasks.filter(t=>visibleTask(member,t,state.settings)&&t.dueDate===dateStr&&t.status!=='done'&&t.status!=='approved'),shopping:state.shopping.filter(x=>!x.archived&&x.status!=='done'),events:state.events.filter(e=>visibleEvent(member,e,state.settings)&&e.date===dateStr)};}
+ // --- Child requests, household budget, age-banded tasks, monthly points (v0.4.0) ---
+ const AGE_BANDS=[
+  {id:'under6',label:'أقل من 6 سنوات',min:0,max:5,examples:'ترتيب ألعابه، وضع ملابسه في مكانها',suggestedPoints:5},
+  {id:'6to9',label:'6 إلى 9 سنوات',min:6,max:9,examples:'ترتيب غرفته، تجهيز حقيبة المدرسة، سقي النبات',suggestedPoints:10},
+  {id:'10to12',label:'10 إلى 12 سنة',min:10,max:12,examples:'غسل الصحون، ترتيب المجلس، مساعدة في المقاضي',suggestedPoints:15},
+  {id:'13to15',label:'13 إلى 15 سنة',min:13,max:15,examples:'تنظيف السيارة من الداخل، تجهيز وجبة بسيطة، متابعة أخ أصغر في واجب',suggestedPoints:20},
+  {id:'16plus',label:'16 سنة فأكثر',min:16,max:200,examples:'مشوار قريب، صيانة بسيطة، تنظيم مخزن أو ملفات',suggestedPoints:25}];
+ function ageBand(birthDate,todayStr){const a=ageFromBirthDate(birthDate,todayStr);if(!a)return null;return AGE_BANDS.find(b=>a.years>=b.min&&a.years<=b.max)||null;}
+ function isChild(m){return !!m&&(m.role==='son'||m.role==='daughter');}
+ function canAssignTask(m){return isParent(m);}
+ function canClaimTask(m,t){return !!m&&!!t&&t.assigneeId===m.id&&(t.status==='new'||t.status==='returned');}
+ function canApproveTask(m,t){return isParent(m)&&!!t&&t.status==='claimed';}
+ function monthKeyOf(dateStr){return String(dateStr||'').slice(0,7);}
+ function taskPointsInMonth(tasks,memberId,monthKey){return (tasks||[]).filter(t=>t.assigneeId===memberId&&t.status==='approved'&&monthKeyOf(t.approvedDate||t.dueDate)===monthKey).reduce((a,t)=>a+(Number(t.points)||0),0);}
+ function approvedTasksInMonth(tasks,memberId,monthKey){return (tasks||[]).filter(t=>t.assigneeId===memberId&&t.status==='approved'&&monthKeyOf(t.approvedDate||t.dueDate)===monthKey);}
+ function pointsMonths(tasks){return [...new Set((tasks||[]).filter(t=>t.status==='approved').map(t=>monthKeyOf(t.approvedDate||t.dueDate)).filter(Boolean))].sort().reverse();}
+ function rewardAchieved(points,reward){const target=reward?num(reward.targetPoints):null;return target!==null&&target>0&&points>=target;}
+ function validRequest(r){if(!r||!String(r.title||'').trim())return false;if(!['private','general'].includes(r.scope))return false;if(!['paid','free'].includes(r.costType))return false;if(r.costType==='paid'&&!(Number(r.estimatedCost)>0))return false;if(!Array.isArray(r.toParentIds)||!r.toParentIds.length)return false;return true;}
+ function visibleRequest(m,r){if(!m||!r||r.archived)return false;if(r.createdBy===m.id)return true;if(isParent(m)&&(r.toParentIds||[]).includes(m.id))return true;if(r.scope==='general')return true;return false;}
+ function canDecideRequest(m,r){return isParent(m)&&!!r&&(r.toParentIds||[]).includes(m.id)&&r.status==='pending';}
+ function canPurchaseRequest(m,r){return isParent(m)&&!!r&&r.costType==='paid'&&r.status==='approved';}
+ function budgetForMonth(budget,monthKey){if(!budget)return null;const override=budget.months?num(budget.months[monthKey]):null;return override!==null?override:num(budget.monthly);}
+ function budgetSummary(state,monthKey){const budget=budgetForMonth(state.budget,monthKey);const spent=(state.expenses||[]).filter(e=>!e.archived&&monthKeyOf(e.date)===monthKey).reduce((a,e)=>a+(Number(e.amount)||0),0);const committed=(state.requests||[]).filter(r=>!r.archived&&r.costType==='paid'&&r.status==='approved').reduce((a,r)=>a+(Number(r.estimatedCost)||0),0);return{budget,spent,committed,remaining:budget===null?null:budget-spent,remainingAfterCommitted:budget===null?null:budget-spent-committed};}
+ return{ROLES,DEFAULT_SETTINGS,AGE_BANDS,emptyState,isParent,isChild,can,visibleTask,visibleEvent,duplicateShopping,todayItems,normalizePhone,normalizeEmail,validPhone,validEmail,findByLogin,duplicateMember,whatsappMessage,canMail,mailRecipients,visibleMail,unreadMail,validBirthDate,ageFromBirthDate,formatAge,canSeeBirthDate,upcomingBirthdays,canSeeSalary,salaryDateForMonth,nextSalaryDate,salaryCountdown,salaryTotals,ageBand,canAssignTask,canClaimTask,canApproveTask,monthKeyOf,taskPointsInMonth,approvedTasksInMonth,pointsMonths,rewardAchieved,validRequest,visibleRequest,canDecideRequest,canPurchaseRequest,budgetForMonth,budgetSummary};
 })();
 if(typeof module!=='undefined')module.exports=FamilyCore;

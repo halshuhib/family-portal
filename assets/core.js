@@ -2,7 +2,7 @@
 const FamilyCore=(()=>{
  const ROLES={owner:'مدير العائلة',wife:'الزوجة — شريكة إدارة البيت',son:'الابن',daughter:'الابنة'};
  const DEFAULT_SETTINGS={wifePartner:true,wifeSections:{tasks:true,shopping:true,events:true},childCanAddShopping:true,childCanAddTask:true,childSeesFamilyEvents:true};
- function emptyState(){return{version:'0.7.0',members:[],salary:null,tasks:[],shopping:[],events:[],messages:[],requests:[],expenses:[],budget:{monthly:null,months:{}},reward:{description:'',targetPoints:null},settings:structuredClone(DEFAULT_SETTINGS),audit:[]};}
+ function emptyState(){return{version:'0.8.0',members:[],salary:null,tasks:[],shopping:[],events:[],messages:[],requests:[],expenses:[],budget:{monthly:null,months:{}},reward:{description:'',targetPoints:null},settings:structuredClone(DEFAULT_SETTINGS),audit:[]};}
  function isParent(m){return m&&(m.role==='owner'||m.role==='wife');}
  function can(m,action,settings=DEFAULT_SETTINGS){
   if(!m)return false; if(m.role==='owner')return true;
@@ -94,6 +94,27 @@ const FamilyCore=(()=>{
  function canPurchaseRequest(m,r){return isParent(m)&&!!r&&r.costType==='paid'&&r.status==='approved';}
  function budgetForMonth(budget,monthKey){if(!budget)return null;const override=budget.months?num(budget.months[monthKey]):null;return override!==null?override:num(budget.monthly);}
  function budgetSummary(state,monthKey){const budget=budgetForMonth(state.budget,monthKey);const spent=(state.expenses||[]).filter(e=>!e.archived&&monthKeyOf(e.date)===monthKey).reduce((a,e)=>a+(Number(e.amount)||0),0);const committed=(state.requests||[]).filter(r=>!r.archived&&r.costType==='paid'&&r.status==='approved').reduce((a,r)=>a+(Number(r.estimatedCost)||0),0);return{budget,spent,committed,remaining:budget===null?null:budget-spent,remainingAfterCommitted:budget===null?null:budget-spent-committed};}
- return{ROLES,DEFAULT_SETTINGS,AGE_BANDS,emptyState,isParent,isChild,can,visibleTask,visibleEvent,duplicateShopping,todayItems,normalizePhone,normalizeEmail,validPhone,validEmail,findByLogin,duplicateMember,normalizeName,ownerMember,isChildRole,childFirstName,displayName,memberNameForRole,validateMemberName,canOwnerCorrectMember,validateMemberCorrection,applyMemberCorrection,validateContactUpdate,applyContactUpdate,canUpdateOwnContact,canOwnerUpdateContact,validNewPassword,whatsappMessage,canMail,mailRecipients,visibleMail,unreadMail,validBirthDate,ageFromBirthDate,formatAge,canSeeBirthDate,upcomingBirthdays,canSeeSalary,salaryDateForMonth,nextSalaryDate,salaryCountdown,salaryTotals,ageBand,canAssignTask,canClaimTask,canApproveTask,monthKeyOf,taskPointsInMonth,approvedTasksInMonth,pointsMonths,rewardAchieved,validRequest,visibleRequest,canDecideRequest,canPurchaseRequest,budgetForMonth,budgetSummary};
+ // --- Task WhatsApp alerts + in-portal due alerts (v0.8.0) ---
+ // WhatsApp is manual only: the portal prepares the message and an optional
+ // wa.me link; the assigner copies or opens it and sends it themself.
+ function whatsappPhone(v){const p=normalizePhone(v);return validPhone(p)?'966'+p.slice(1):null;}
+ function taskWhatsappMessage(task,assignee,assigner,url,members){
+  const lines=['السلام عليكم '+displayName(assignee,members||[assignee])+'، عندك مهمة جديدة في بوابة عائلتنا:','المهمة: '+String(task.title||'').trim(),'الموعد: '+(task.dueDate||'--')];
+  if(task.points!==null&&task.points!==undefined&&task.points!=='')lines.push('النقاط عند اعتماد الإنجاز: '+task.points);
+  if(String(task.note||'').trim())lines.push('ملاحظة: '+String(task.note).trim());
+  lines.push('كلّفها: '+displayName(assigner,members||[assigner]));
+  if(url)lines.push('رابط البوابة: '+url);
+  lines.push('بعد تنفيذها ادخل البوابة وأكّد إنجازها من مهام الأبناء والمشاوير.');
+  return lines.join('\n');}
+ function whatsappLink(member,text){const ph=whatsappPhone(member&&member.phone);return ph?'https://wa.me/'+ph+'?text='+encodeURIComponent(text||''):null;}
+ function taskAssignmentMail(task,assigner,assignee,members){
+  const lines=['كلّفك '+displayName(assigner,members||[assigner])+' بمهمة جديدة: '+String(task.title||'').trim(),'الموعد: '+(task.dueDate||'--')];
+  if(task.points!==null&&task.points!==undefined&&task.points!=='')lines.push('النقاط عند اعتماد الإنجاز: '+task.points);
+  if(String(task.note||'').trim())lines.push('ملاحظة: '+String(task.note).trim());
+  lines.push('افتح تبويب مهام الأبناء والمشاوير، وبعد تنفيذها أكّد إنجازها.');
+  return{subject:'مهمة جديدة: '+String(task.title||'').trim(),body:lines.join('\n')};}
+ function activeAssignedTasks(tasks,member){return (tasks||[]).filter(t=>!!member&&t.assigneeId===member.id&&!t.archived&&(t.status==='new'||t.status==='returned'));}
+ function taskDueAlerts(tasks,member,todayStr){const t=parseDate(todayStr);if(!t||!member)return[];return activeAssignedTasks(tasks,member).map(task=>{const d=parseDate(task.dueDate);if(!d)return null;const daysUntil=Math.round((d-t)/86400000);if(daysUntil>1)return null;const kind=daysUntil<0?'overdue':daysUntil===0?'today':'tomorrow';const label=daysUntil<0?'متأخرة منذ '+Math.abs(daysUntil)+(Math.abs(daysUntil)===1?' يوم':' أيام'):daysUntil===0?'موعدها اليوم':'موعدها غدًا — تنبيه قبل الموعد';return{...task,daysUntil,kind,label};}).filter(Boolean).sort((a,b)=>a.daysUntil-b.daysUntil||String(a.title).localeCompare(String(b.title)));}
+ return{ROLES,DEFAULT_SETTINGS,AGE_BANDS,emptyState,isParent,isChild,can,visibleTask,visibleEvent,duplicateShopping,todayItems,normalizePhone,normalizeEmail,validPhone,validEmail,findByLogin,duplicateMember,normalizeName,ownerMember,isChildRole,childFirstName,displayName,memberNameForRole,validateMemberName,canOwnerCorrectMember,validateMemberCorrection,applyMemberCorrection,validateContactUpdate,applyContactUpdate,canUpdateOwnContact,canOwnerUpdateContact,validNewPassword,whatsappMessage,canMail,mailRecipients,visibleMail,unreadMail,validBirthDate,ageFromBirthDate,formatAge,canSeeBirthDate,upcomingBirthdays,canSeeSalary,salaryDateForMonth,nextSalaryDate,salaryCountdown,salaryTotals,ageBand,canAssignTask,canClaimTask,canApproveTask,monthKeyOf,taskPointsInMonth,approvedTasksInMonth,pointsMonths,rewardAchieved,validRequest,visibleRequest,canDecideRequest,canPurchaseRequest,budgetForMonth,budgetSummary,whatsappPhone,taskWhatsappMessage,whatsappLink,taskAssignmentMail,activeAssignedTasks,taskDueAlerts};
 })();
 if(typeof module!=='undefined')module.exports=FamilyCore;

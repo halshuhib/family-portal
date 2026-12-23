@@ -92,6 +92,8 @@ service cloud.firestore {
       }
       match /messages/{id} {
         // Internal family mail: sender or named recipients only; no attachments in this version.
+        // Task assignment alerts use this same internal mail. WhatsApp alerts are
+        // manual copy/wa.me links prepared in the client; no server sends WhatsApp.
         allow read: if isMember(familyId) && (resource.data.fromId == request.auth.uid || request.auth.uid in resource.data.toIds);
         allow create: if isMember(familyId) && request.resource.data.fromId == request.auth.uid;
         allow update: if isMember(familyId) && (resource.data.fromId == request.auth.uid || request.auth.uid in resource.data.toIds);

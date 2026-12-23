@@ -67,7 +67,7 @@ assert.equal(C.salaryTotals(null,'2026-12'),null);
 assert.equal(C.salaryTotals({basic:null,transportAllowance:null,allowances:null,natureAllowance:null,extras:{}},'2026-12').netSalary,null);
 assert.equal(C.salaryTotals({basic:null,transportAllowance:null,allowances:null,natureAllowance:null,extras:{}},'2026-12').grossSalary,null);
 // v0.4.0: child requests, budget, age-banded tasks, monthly points
-assert.equal(C.emptyState().version,'0.7.0');
+assert.equal(C.emptyState().version,'0.8.0');
 assert.equal(C.ageBand('2021-06-01','2026-12-23').id,'under6');
 assert.equal(C.ageBand('2018-06-01','2026-12-23').id,'6to9');
 assert.equal(C.ageBand('2014-06-01','2026-12-23').id,'10to12');
@@ -149,4 +149,42 @@ assert.equal(C.applyMemberCorrection(famNames[1],famNames,'d','هند','2014-04-
 assert.equal(famNames[3].name,'نورة');
 assert.ok(C.whatsappMessage(famNames[2],'Temp1234','https://example.test/',famNames).includes('عبدالله حسين يوسف الشهيب'));
 
-console.log('family-portal core tests: 152/152 passed');
+// v0.8.0: task WhatsApp alert is manual (copy/open, never auto-sent) + in-portal counter/mail/due alerts
+const waFam=[
+ {id:'o',name:'حسين يوسف الشهيب',role:'owner',phone:'0550000001',email:'o@example.com'},
+ {id:'w',name:'فاطمة محمد العتيبي',role:'wife',phone:'0550000002',email:'w@example.com'},
+ {id:'s',firstName:'علي',name:'علي حسين يوسف الشهيب',role:'son',phone:'+966 55 000 0003',email:'s@example.com'}];
+const waTask={id:'wt',title:'توصيل أمك بيت أهلها',assigneeId:'s',createdBy:'o',dueDate:'2026-12-24',points:25,note:'مر خالتك وخذ منها الأغراض',status:'new'};
+const waText=C.taskWhatsappMessage(waTask,waFam[2],waFam[0],'https://halshuhib.github.io/family-portal/',waFam);
+assert.ok(waText.includes('علي حسين يوسف الشهيب')); // 1 assignee full name
+assert.ok(waText.includes('توصيل أمك بيت أهلها')); // 2 title
+assert.ok(waText.includes('2026-12-24')); // 3 due date
+assert.ok(waText.includes('25')); // 4 points
+assert.ok(waText.includes('مر خالتك وخذ منها الأغراض')); // 5 note
+assert.ok(waText.includes('https://halshuhib.github.io/family-portal/')); // 6 portal link
+assert.ok(!C.taskWhatsappMessage({...waTask,points:null,note:''},waFam[2],waFam[0],'',waFam).includes('النقاط')); // 7 no fake points/note lines
+assert.equal(C.whatsappPhone('+966 55 000 0003'),'966550000003'); // 8
+assert.equal(C.whatsappPhone('123'),null); // 9
+const waLink=C.whatsappLink(waFam[2],waText);
+assert.ok(waLink.startsWith('https://wa.me/966550000003?text=')); // 10 opens WhatsApp to assignee number
+assert.equal(decodeURIComponent(waLink.split('?text=')[1]),waText); // 11 message prefilled, user sends themself
+assert.equal(C.whatsappLink({phone:'123'},waText),null); // 12 invalid phone -> copy only
+const taskMail=C.taskAssignmentMail(waTask,waFam[0],waFam[2],waFam);
+assert.ok(taskMail.subject.includes('توصيل أمك بيت أهلها')); // 13 internal mail subject
+assert.ok(taskMail.body.includes('2026-12-24')&&taskMail.body.includes('25')); // 14 internal mail due+points
+const alertTasks=[
+ {id:'a1',title:'غدًا',assigneeId:'s',status:'new',dueDate:'2026-12-24'},
+ {id:'a2',title:'اليوم',assigneeId:'s',status:'returned',dueDate:'2026-12-23'},
+ {id:'a3',title:'متأخرة',assigneeId:'s',status:'new',dueDate:'2026-12-20'},
+ {id:'a4',title:'بعيدة',assigneeId:'s',status:'new',dueDate:'2026-12-30'},
+ {id:'a5',title:'معتمدة',assigneeId:'s',status:'approved',dueDate:'2026-12-23'},
+ {id:'a6',title:'لغيره',assigneeId:'w',status:'new',dueDate:'2026-12-23'},
+ {id:'a7',title:'مؤرشفة',assigneeId:'s',status:'new',dueDate:'2026-12-23',archived:true}];
+assert.equal(C.activeAssignedTasks(alertTasks,waFam[2]).length,4); // 15 counter: active assigned only
+const dueAlerts=C.taskDueAlerts(alertTasks,waFam[2],'2026-12-23');
+assert.deepEqual(dueAlerts.map(x=>x.id),['a3','a2','a1']); // 16 overdue, today, tomorrow (before due)
+assert.equal(dueAlerts[2].kind,'tomorrow'); // 17
+assert.ok(dueAlerts[2].label.includes('غدًا')); // 18
+assert.equal(C.taskDueAlerts(alertTasks,waFam[1],'2026-12-23').length,1); // 19 assignee only
+
+console.log('family-portal core tests: 171/171 passed');

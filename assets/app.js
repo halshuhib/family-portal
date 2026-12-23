@@ -1,7 +1,7 @@
 'use strict';
 const $=s=>document.querySelector(s), KEY='familyPortalV1', SESS='familyPortalSession';
 let state=load(), view='today', mailBox='inbox';
-function load(){try{const st=Object.assign(FamilyCore.emptyState(),JSON.parse(localStorage.getItem(KEY)||'{}'));st.messages=st.messages||[];return st}catch{return FamilyCore.emptyState()}}
+function load(){try{const st=Object.assign(FamilyCore.emptyState(),JSON.parse(localStorage.getItem(KEY)||'{}'));st.messages=st.messages||[];st.salary=st.salary||null;return st}catch{return FamilyCore.emptyState()}}
 function save(){localStorage.setItem(KEY,JSON.stringify(state))}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function uid(){return crypto.randomUUID?crypto.randomUUID():Date.now()+'-'+Math.random()}
@@ -23,17 +23,19 @@ function render(){
   $('#login').onsubmit=async e=>{e.preventDefault();const u=FamilyCore.findByLogin(state.members,$('#identifier').value);const hp=await hash($('#pass').value);if(!u||u.pass!==hp)return notice('رقم الجوال أو البريد أو كلمة المرور غير صحيحة. تحقق وحاول مرة أخرى.');sessionStorage.setItem(SESS,u.id);notice('مرحبًا '+u.name);render()};return}
  if(m.mustChangePassword){app.innerHTML=`<section class="card"><h2>غيّر كلمة المرور المؤقتة</h2><p>مرحبًا ${esc(m.name)}. كلمة المرور التي أرسلها مدير العائلة مؤقتة، ويجب تغييرها الآن إلى كلمة خاصة بك قبل دخول البوابة.</p><form id="changePass">${passField('currentPass','كلمة المرور المؤقتة الحالية')}${passField('newPass','كلمة المرور الجديدة')}${passField('newPass2','تأكيد كلمة المرور الجديدة')}<button class="primary">حفظ كلمة المرور الجديدة والدخول</button></form></section>`;bindEyes();
   $('#changePass').onsubmit=async e=>{e.preventDefault();if(await hash($('#currentPass').value)!==m.pass)return notice('كلمة المرور المؤقتة الحالية غير صحيحة.');if($('#newPass').value.length<8)return notice('كلمة المرور الجديدة قصيرة. اجعلها 8 أحرف أو أكثر.');if($('#newPass').value!==$('#newPass2').value)return notice('تأكيد كلمة المرور لا يطابق الجديدة.');if($('#newPass').value===$('#currentPass').value)return notice('اختر كلمة مرور مختلفة عن المؤقتة.');m.pass=await hash($('#newPass').value);m.mustChangePassword=false;audit('تغيير كلمة المرور المؤقتة عند أول دخول');save();notice('تم تغيير كلمة المرور. مرحبًا بك في بوابة العائلة.');render()};return}
- const tabs=[['today','لوحة اليوم'],['tasks','مهام ومشاوير'],['shopping','مقاضي وطلبات'],['events','مواعيد وتذكيرات'],['mail','البريد الداخلي'+(FamilyCore.unreadMail(m,state.messages)?' ('+FamilyCore.unreadMail(m,state.messages)+' غير مقروء)':'')],['archive','المؤرشف']];if(m.role==='owner')tabs.push(['settings','إعدادات العائلة']);
+ const tabs=[['today','لوحة اليوم'],['tasks','مهام ومشاوير'],['shopping','مقاضي وطلبات'],['events','مواعيد وتذكيرات'],['mail','البريد الداخلي'+(FamilyCore.unreadMail(m,state.messages)?' ('+FamilyCore.unreadMail(m,state.messages)+' غير مقروء)':'')],['archive','المؤرشف']];if(m.role==='owner')tabs.push(['salary','راتبي'],['settings','إعدادات العائلة']);
  app.innerHTML=`<section class="card"><h2>مرحبًا: ${esc(m.name)}</h2><p><span class="badge">${esc(FamilyCore.ROLES[m.role])}</span>${m.birthDate?` <span class="badge">عمرك: ${esc(FamilyCore.formatAge(m.birthDate,todayStr()))}</span>`:''}</p><nav>${tabs.map(t=>`<button data-view="${t[0]}" class="${view===t[0]?'active':''}">${t[1]}</button>`).join('')}<button id="logout">تسجيل الخروج</button></nav></section><div id="body"></div>`;
  document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{view=b.dataset.view;render()});
  $('#logout').onclick=async()=>{if(await confirmBox('تسجيل الخروج','هل تريد تسجيل الخروج من بوابة العائلة؟')){sessionStorage.removeItem(SESS);render()}};
- ({today:renderToday,tasks:renderTasks,shopping:renderShopping,events:renderEvents,mail:renderMail,archive:renderArchive,settings:renderSettings}[view]||renderToday)(m);
+ if(view==='salary'&&m.role!=='owner')view='today';
+ ({today:renderToday,tasks:renderTasks,shopping:renderShopping,events:renderEvents,mail:renderMail,archive:renderArchive,salary:renderSalary,settings:renderSettings}[view]||renderToday)(m);
 }
 function empty(t){return `<p class="muted">${t}</p>`}
 function renderToday(m){const d=FamilyCore.todayItems(state,m,todayStr());const bdays=FamilyCore.upcomingBirthdays(state.members,m,todayStr(),30);$('#body').innerHTML=`<div class="grid">
  <section class="card"><h3>مهام اليوم</h3><div class="big">${d.tasks.length||'--'}</div>${d.tasks.map(t=>`<p>${esc(t.title)} — ${esc(memberName(t.assigneeId))}</p>`).join('')||empty('لا مهام اليوم.')}</section>
  <section class="card"><h3>طلبات لم تُشترَ</h3><div class="big">${d.shopping.length||'--'}</div>${d.shopping.slice(0,5).map(x=>`<p>${esc(x.name)}</p>`).join('')||empty('لا طلبات معلقة.')}</section>
  <section class="card"><h3>أعياد ميلاد قادمة</h3><div class="big">${bdays.length||'--'}</div>${bdays.map(b=>`<p>🎂 ${esc(b.name)} — ${b.daysUntil===0?'اليوم':b.daysUntil===1?'غدًا':'بعد '+b.daysUntil+' يوم'} (${esc(b.date)})، يتم ${b.turningAge} سنة</p>`).join('')||empty('لا أعياد ميلاد خلال 30 يومًا.')}</section>
+ ${m.role==='owner'?(()=>{const c=FamilyCore.salaryCountdown(new Date());const mk=todayStr().slice(0,7);const tot=FamilyCore.salaryTotals(state.salary,mk);return `<section class="card"><h3>عدّاد نزول الراتب</h3><div class="big">${c.isToday?'اليوم':c.days+' يوم و'+c.hours+' ساعة'}</div><p>موعد الراتب القادم: ${esc(c.date)} (27 من كل شهر، وإن صادف الجمعة فـ26 وإن صادف السبت فـ28).</p><p>إجمالي هذا الشهر: ${tot&&tot.grandTotal!==null?esc(tot.grandTotal.toLocaleString('ar-SA'))+' ريال':'-- أدخله من تبويب راتبي'}</p></section>`})():''}
  <section class="card"><h3>مواعيد اليوم</h3><div class="big">${d.events.length||'--'}</div>${d.events.map(e=>`<p>${esc(e.title)} ${esc(e.time||'')}</p>`).join('')||empty('لا مواعيد اليوم.')}</section></div>`}
 function itemActions(kind,id,status){return `<div class="row"><button data-act="toggle" data-kind="${kind}" data-id="${id}">${status==='done'?'إعادة فتح':'تم الإنجاز'}</button><button data-act="archive" data-kind="${kind}" data-id="${id}">أرشفة</button></div>`}
 function bindActions(){document.querySelectorAll('[data-act]').forEach(b=>b.onclick=async()=>{const list=state[b.dataset.kind],x=list.find(y=>y.id===b.dataset.id);if(!x)return;
@@ -67,6 +69,33 @@ function renderMail(m){const boxes=[['inbox','الوارد'],['sent','المرس
   if(!group&&!recipients.some(x=>x.id===to))return notice('لا صلاحية لمراسلة هذا الفرد فرديًا. اختر أحد الوالدين أو كل العائلة.');
   if(!toIds.length)return notice('أضف أفراد العائلة أولًا قبل إرسال رسالة جماعية.');
   state.messages.push({id:uid(),fromId:m.id,toIds,group,subject:$('#subject').value.trim(),body:$('#bodyText').value.trim(),readBy:[m.id],archivedBy:[],createdAt:new Date().toISOString()});audit('إرسال رسالة داخلية '+(group?'جماعية':'فردية'));save();mailBox='sent';notice('أُرسلت الرسالة داخل بوابة العائلة.');render()}}
+function money(v){return v===null||v===undefined?'--':Number(v).toLocaleString('ar-SA')+' ريال'}
+function renderSalary(m){if(m.role!=='owner'){view='today';return renderToday(m)}
+ const mk=todayStr().slice(0,7);const sal=state.salary||{};const ex=(sal.extras&&sal.extras[mk])||{};const tot=FamilyCore.salaryTotals(state.salary,mk);const c=FamilyCore.salaryCountdown(new Date());
+ const val=v=>v===null||v===undefined?'':esc(v);
+ $('#body').innerHTML=`<section class="card"><h3>راتبي — لرب الأسرة فقط</h3><p class="muted">هذا القسم لا تراه بقية العائلة. أدخل مكونات الراتب مرة واحدة، والدخل الإضافي لكل شهر على حدة، ويحسب النظام الإجمالي تلقائيًا.</p>
+ <div class="big">${c.isToday?'الراتب اليوم':c.days+' يوم و'+c.hours+' ساعة'}</div><p>موعد نزول الراتب القادم: ${esc(c.date)} — الراتب 27 من كل شهر، وإن صادف الجمعة يكون 26 وإن صادف السبت يكون 28.</p>
+ <form id="salaryForm">
+ <label>الراتب الأساسي (ريال)<input id="salBasic" type="number" min="0" step="0.01" inputmode="decimal" value="${val(sal.basic)}"></label>
+ <label>البدلات (ريال)<input id="salAllow" type="number" min="0" step="0.01" inputmode="decimal" value="${val(sal.allowances)}"></label>
+ <label>بدل طبيعة العمل (ريال)<input id="salNature" type="number" min="0" step="0.01" inputmode="decimal" value="${val(sal.natureAllowance)}"></label>
+ <h4>دخل إضافي — شهر ${esc(mk)}</h4>
+ <label>عمل إضافي (ريال)<input id="salOvertime" type="number" min="0" step="0.01" inputmode="decimal" value="${val(ex.overtime)}"></label>
+ <label>مكافآت (ريال)<input id="salRewards" type="number" min="0" step="0.01" inputmode="decimal" value="${val(ex.rewards)}"></label>
+ <label>هبات (ريال)<input id="salGifts" type="number" min="0" step="0.01" inputmode="decimal" value="${val(ex.gifts)}"></label>
+ <button class="primary">حفظ بيانات الراتب</button></form></section>
+ <section class="card"><h3>الإجمالي المحسوب تلقائيًا</h3>
+ <p>الأساسي: ${money(tot&&tot.basic)} • البدلات: ${money(tot&&tot.allowances)} • بدل طبيعة العمل: ${money(tot&&tot.natureAllowance)}</p>
+ <p>إجمالي الراتب الأساسي وبدلاته: <strong>${money(tot&&tot.baseTotal)}</strong></p>
+ <p>عمل إضافي: ${money(tot&&tot.overtime)} • مكافآت: ${money(tot&&tot.rewards)} • هبات: ${money(tot&&tot.gifts)}</p>
+ <p>إجمالي الدخل الإضافي لهذا الشهر: <strong>${money(tot&&tot.extraTotal)}</strong></p>
+ <p>الإجمالي العام لهذا الشهر: <strong>${money(tot&&tot.grandTotal)}</strong></p></section>`;
+ $('#salaryForm').onsubmit=async e=>{e.preventDefault();const g=id=>{const v=$(id).value.trim();return v===''?null:Number(v)};
+  const vals=[g('#salBasic'),g('#salAllow'),g('#salNature'),g('#salOvertime'),g('#salRewards'),g('#salGifts')];
+  if(vals.some(v=>v!==null&&(!isFinite(v)||v<0)))return notice('أدخل مبالغ صحيحة لا تقل عن صفر، أو اترك الحقل فارغًا.');
+  if(!await confirmBox('حفظ بيانات الراتب','ستتحدث مكونات راتبك ودخلك الإضافي لهذا الشهر ويعاد حساب الإجمالي وعدّاد النزول. هل تؤكد؟'))return;
+  const extras={...(state.salary&&state.salary.extras||{})};extras[mk]={overtime:vals[3],rewards:vals[4],gifts:vals[5]};
+  state.salary={basic:vals[0],allowances:vals[1],natureAllowance:vals[2],extras};audit('تحديث بيانات راتب رب الأسرة');save();notice('حُفظت بيانات الراتب وحُسب الإجمالي تلقائيًا.');render()}}
 function renderArchive(m){const kinds=[['tasks','مهمة'],['shopping','طلب'],['events','موعد']];const rows=kinds.flatMap(([k,label])=>state[k].filter(x=>x.archived&&(k!=='tasks'||FamilyCore.visibleTask(m,{...x,archived:false},state.settings))).map(x=>`<article class="item"><h4>${esc(x.title||x.name)}</h4><p>${label} مؤرشف</p><button data-act="restore" data-kind="${k}" data-id="${x.id}">استعادة</button></article>`));
  $('#body').innerHTML=`<section class="card"><h3>المؤرشف</h3>${rows.join('')||empty('لا عناصر مؤرشفة.')}</section>`;bindActions()}
 let lastWhatsAppMessage='';

@@ -42,4 +42,19 @@ assert.equal(C.canSeeBirthDate(son,son),true);assert.equal(C.canSeeBirthDate(son
 const fam=[{id:'o',name:'أب',role:'owner',birthDate:'1980-01-10'},{id:'s',name:'ابن',role:'son',birthDate:'2010-12-25'},{id:'d',name:'ابنة',role:'daughter',birthDate:'2012-03-01'}];
 const up=C.upcomingBirthdays(fam,owner,'2026-12-23',30);assert.equal(up.length,2);assert.equal(up[0].name,'ابن');assert.equal(up[0].daysUntil,2);assert.equal(up[0].turningAge,16);
 const upSon=C.upcomingBirthdays(fam,son,'2026-12-23',30);assert.equal(upSon.length,1);assert.equal(upSon[0].memberId,'s');
-console.log('family-portal core tests: 41/41 passed');
+
+assert.equal(C.canSeeSalary(owner),true);assert.equal(C.canSeeSalary(wife),false);assert.equal(C.canSeeSalary(son),false);
+assert.equal(C.salaryDateForMonth(2026,12),'2026-12-27'); // Sunday: stays 27
+assert.equal(C.salaryDateForMonth(2027,8),'2027-08-26'); // Friday 27 -> 26
+assert.equal(C.salaryDateForMonth(2027,2),'2027-02-28'); // Saturday 27 -> 28
+assert.deepEqual(C.nextSalaryDate('2026-12-23'),{date:'2026-12-27',daysUntil:4,isToday:false});
+assert.deepEqual(C.nextSalaryDate('2026-12-27'),{date:'2026-12-27',daysUntil:0,isToday:true});
+assert.deepEqual(C.nextSalaryDate('2026-12-28'),{date:'2027-01-27',daysUntil:30,isToday:false});
+assert.deepEqual(C.nextSalaryDate('2027-08-26'),{date:'2027-08-26',daysUntil:0,isToday:true});
+assert.deepEqual(C.nextSalaryDate('2027-08-27'),{date:'2027-09-27',daysUntil:31,isToday:false});
+const cd=C.salaryCountdown(new Date('2026-12-23T10:00:00+03:00'));assert.equal(cd.date,'2026-12-27');assert.equal(cd.days,3);assert.equal(cd.hours,14);
+const tot=C.salaryTotals({basic:10000,allowances:1000,natureAllowance:2500,extras:{'2026-12':{overtime:500,rewards:200,gifts:100}}},'2026-12');
+assert.equal(tot.baseTotal,13500);assert.equal(tot.extraTotal,800);assert.equal(tot.grandTotal,14300);
+assert.equal(C.salaryTotals(null,'2026-12'),null);
+assert.equal(C.salaryTotals({basic:null,allowances:null,natureAllowance:null,extras:{}},'2026-12').grandTotal,null);
+console.log('family-portal core tests: 56/56 passed');

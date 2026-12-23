@@ -52,6 +52,11 @@ service cloud.firestore {
         allow update: if isMember(familyId) && (resource.data.fromId == request.auth.uid || request.auth.uid in resource.data.toIds);
         allow delete: if false;
       }
+      match /salary/{id} {
+        // Head of family's salary: owner only, never the rest of the family.
+        allow read, create, update: if isOwner(familyId);
+        allow delete: if false;
+      }
       match /settings/{id} {
         allow read: if isMember(familyId);
         allow write: if isOwner(familyId);

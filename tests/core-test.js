@@ -67,7 +67,7 @@ assert.equal(C.salaryTotals(null,'2026-12'),null);
 assert.equal(C.salaryTotals({basic:null,transportAllowance:null,allowances:null,natureAllowance:null,extras:{}},'2026-12').netSalary,null);
 assert.equal(C.salaryTotals({basic:null,transportAllowance:null,allowances:null,natureAllowance:null,extras:{}},'2026-12').grossSalary,null);
 // v0.4.0: child requests, budget, age-banded tasks, monthly points
-assert.equal(C.emptyState().version,'0.10.0');
+assert.equal(C.emptyState().version,'0.11.0');
 assert.equal(C.ageBand('2021-06-01','2026-12-23').id,'under6');
 assert.equal(C.ageBand('2018-06-01','2026-12-23').id,'6to9');
 assert.equal(C.ageBand('2014-06-01','2026-12-23').id,'10to12');
@@ -299,4 +299,15 @@ assert.equal(C.validWifeSpend(mst,{title:'',amount:50,supportRequestId:null}),fa
 mst.wifeAllowance={amount:null,period:'monthly'};
 assert.equal(C.wifeAllowanceSummary(mst,'2026-12-23').remaining,null); // 43 unset base allowance shows --, movements still ledgered
 
-console.log('family-portal core tests: 243/243 passed');
+
+// --- Header date Hijri + Gregorian without duplication (v0.11.0) ---
+const hd=C.headerDateLine(new Date('2026-12-23T23:11:00+03:00'));
+assert.ok(hd.includes('رجب')&&hd.includes('١٤٤٨')); // 1 Hijri Umm al-Qura half
+assert.ok(hd.includes('ديسمبر')&&hd.includes('٢٠٢٦')); // 2 Gregorian half, not a second Hijri
+assert.equal((hd.match(/رجب/g)||[]).length,1); // 3 no duplicated Hijri date
+assert.equal((hd.match(/الأربعاء/g)||[]).length,1); // 4 weekday shown once
+assert.ok(hd.includes('هـ')&&hd.includes(' م')); // 5 both eras labelled
+assert.equal(new Intl.DateTimeFormat('ar-SA-u-ca-gregory').resolvedOptions().calendar,'gregory'); // 6 Gregorian pinned explicitly for iPhone Safari
+assert.equal(new Intl.DateTimeFormat('ar-SA-u-ca-islamic-umalqura').resolvedOptions().calendar,'islamic-umalqura'); // 7 Hijri pinned explicitly
+assert.equal(C.headerDateLine('not-a-date'),'--'); // 8 invalid date is explicit, never fake
+console.log('family-portal core tests: 251/251 passed');

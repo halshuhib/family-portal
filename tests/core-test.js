@@ -67,7 +67,7 @@ assert.equal(C.salaryTotals(null,'2026-12'),null);
 assert.equal(C.salaryTotals({basic:null,transportAllowance:null,allowances:null,natureAllowance:null,extras:{}},'2026-12').netSalary,null);
 assert.equal(C.salaryTotals({basic:null,transportAllowance:null,allowances:null,natureAllowance:null,extras:{}},'2026-12').grossSalary,null);
 // v0.4.0: child requests, budget, age-banded tasks, monthly points
-assert.equal(C.emptyState().version,'0.8.0');
+assert.equal(C.emptyState().version,'0.9.0');
 assert.equal(C.ageBand('2021-06-01','2026-12-23').id,'under6');
 assert.equal(C.ageBand('2018-06-01','2026-12-23').id,'6to9');
 assert.equal(C.ageBand('2014-06-01','2026-12-23').id,'10to12');
@@ -187,4 +187,51 @@ assert.equal(dueAlerts[2].kind,'tomorrow'); // 17
 assert.ok(dueAlerts[2].label.includes('غدًا')); // 18
 assert.equal(C.taskDueAlerts(alertTasks,waFam[1],'2026-12-23').length,1); // 19 assignee only
 
-console.log('family-portal core tests: 171/171 passed');
+// v0.9.0: wife weekly/monthly allowance; mother-approved paid requests deduct
+// from her allowance, father-approved from his salary + household budget.
+assert.deepEqual(C.emptyState().wifeAllowance,{amount:null,period:'monthly'}); // 1
+assert.equal(C.canSetWifeAllowance(owner),true); // 2 head of family sets it
+assert.equal(C.canSetWifeAllowance(wife),false); // 3
+assert.equal(C.validWifeAllowance(500,'weekly'),true); // 4
+assert.equal(C.validWifeAllowance(500,'daily'),false); // 5
+assert.equal(C.validWifeAllowance(-1,'monthly'),false); // 6
+assert.equal(C.fundingSourceForApprover(wife),'wifeAllowance'); // 7 mother approves -> her allowance
+assert.equal(C.fundingSourceForApprover(owner),'ownerSalary'); // 8 father approves -> his salary
+assert.equal(C.fundingSourceForApprover(son),null); // 9
+const fundFam=[owner,wife,son];
+assert.equal(C.requestFundingSource({costType:'paid',fundingSource:'wifeAllowance',decidedBy:'o'},fundFam),'wifeAllowance'); // 10 stored source wins
+assert.equal(C.requestFundingSource({costType:'paid',decidedBy:'w'},fundFam),'wifeAllowance'); // 11 inferred from approver
+assert.equal(C.requestFundingSource({costType:'paid',decidedBy:'o'},fundFam),'ownerSalary'); // 12
+assert.equal(C.requestFundingSource({costType:'paid'},fundFam),'ownerSalary'); // 13 legacy stays household budget
+assert.equal(C.requestFundingSource({costType:'free',decidedBy:'w'},fundFam),null); // 14 free: no deduction
+assert.deepEqual(C.allowancePeriod('2026-12-23','monthly'),{period:'monthly',key:'2026-12',start:'2026-12-01',end:'2026-12-31',label:'شهر 2026-12'}); // 15
+assert.equal(C.allowancePeriod('2026-12-23','weekly').start,'2026-12-20'); // 16 Wednesday -> week starts Sunday
+assert.equal(C.allowancePeriod('2026-12-23','weekly').end,'2026-12-26'); // 17 Saturday end
+assert.equal(C.allowancePeriod('2026-12-20','weekly').start,'2026-12-20'); // 18 Sunday starts its own week
+const wst=C.emptyState();wst.members=fundFam;wst.wifeAllowance={amount:1000,period:'monthly'};wst.budget={monthly:3000,months:{}};
+wst.requests=[
+ {costType:'paid',status:'approved',estimatedCost:200,fundingSource:'wifeAllowance',decidedBy:'w'},
+ {costType:'paid',status:'approved',estimatedCost:400,fundingSource:'ownerSalary',decidedBy:'o'},
+ {costType:'paid',status:'pending',estimatedCost:999}];
+wst.expenses=[
+ {amount:300,date:'2026-12-10',fundingSource:'wifeAllowance'},
+ {amount:100,date:'2026-11-10',fundingSource:'wifeAllowance'},
+ {amount:250,date:'2026-12-11',fundingSource:'ownerSalary'}];
+const wsum=C.wifeAllowanceSummary(wst,'2026-12-23');
+assert.equal(wsum.spent,300); // 19 only her current-period purchases
+assert.equal(wsum.committed,200); // 20 only mother-approved unpaid
+assert.equal(wsum.remaining,700); // 21 balance left
+assert.equal(wsum.remainingAfterCommitted,500); // 22 after buying approved
+assert.equal(C.budgetSummary(wst,'2026-12').spent,250); // 23 household budget excludes mother's allowance
+assert.equal(C.budgetSummary(wst,'2026-12').committed,400); // 24 only father-approved committed there
+wst.wifeAllowance={amount:500,period:'weekly'};
+wst.expenses=[{amount:300,date:'2026-12-21',fundingSource:'wifeAllowance'},{amount:100,date:'2026-12-19',fundingSource:'wifeAllowance'}];
+const wweek=C.wifeAllowanceSummary(wst,'2026-12-23');
+assert.equal(wweek.spent,300); // 25 previous week excluded
+assert.equal(wweek.remaining,200); // 26 weekly remaining
+wst.wifeAllowance={amount:null,period:'monthly'};
+assert.equal(C.wifeAllowanceSummary(wst,'2026-12-23').remaining,null); // 27 unset allowance shows --, no fake balance
+assert.equal(C.fundingSourceLabel('wifeAllowance'),'مصروف الأم'); // 28
+assert.equal(C.fundingSourceLabel('ownerSalary'),'راتب الأب وميزانية البيت'); // 29
+
+console.log('family-portal core tests: 200/200 passed');

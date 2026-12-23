@@ -57,20 +57,30 @@ service cloud.firestore {
       }
       match /requests/{id} {
         // Child requests: private ones only for the child and addressed parents,
-        // general household ones for the family. Paid requests need parent approval.
+        // general household ones for the family. Paid requests need parent approval;
+        // fundingSource follows the approver (mother -> her allowance, father -> salary).
         allow read: if isMember(familyId) && (resource.data.createdBy == request.auth.uid || request.auth.uid in resource.data.toParentIds || resource.data.scope == 'general');
         allow create: if isMember(familyId) && request.resource.data.createdBy == request.auth.uid;
         allow update: if isParent(familyId) && request.auth.uid in resource.data.toParentIds;
         allow delete: if false;
       }
       match /expenses/{id} {
-        // Household expenses recorded when an approved paid request is bought.
+        // Expenses recorded when an approved paid request is bought, each with
+        // fundingSource: mother-approved -> wifeAllowance, father-approved ->
+        // ownerSalary (his salary + household budget).
         allow read: if isParent(familyId);
         allow create, update: if isParent(familyId);
         allow delete: if false;
       }
       match /budget/{id} {
-        // Monthly household budget is set by the head of family; parents read it.
+        // Monthly household budget and the wife's weekly/monthly allowance are
+        // set by the head of family only; parents read both balances.
+        allow read: if isParent(familyId);
+        allow create, update: if isOwner(familyId);
+        allow delete: if false;
+      }
+      match /wifeAllowance/{id} {
+        // Wife's weekly/monthly allowance amount+period: owner sets, parents read.
         allow read: if isParent(familyId);
         allow create, update: if isOwner(familyId);
         allow delete: if false;

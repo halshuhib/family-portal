@@ -67,7 +67,7 @@ assert.equal(C.salaryTotals(null,'2026-12'),null);
 assert.equal(C.salaryTotals({basic:null,transportAllowance:null,allowances:null,natureAllowance:null,extras:{}},'2026-12').netSalary,null);
 assert.equal(C.salaryTotals({basic:null,transportAllowance:null,allowances:null,natureAllowance:null,extras:{}},'2026-12').grossSalary,null);
 // v0.4.0: child requests, budget, age-banded tasks, monthly points
-assert.equal(C.emptyState().version,'0.12.4');
+assert.equal(C.emptyState().version,'0.12.5');
 assert.equal(C.ageBand('2021-06-01','2026-12-23').id,'under6');
 assert.equal(C.ageBand('2018-06-01','2026-12-23').id,'6to9');
 assert.equal(C.ageBand('2014-06-01','2026-12-23').id,'10to12');
@@ -314,4 +314,23 @@ const appSrc=require('fs').readFileSync(__dirname+'/../assets/app.js','utf8');
 assert.ok(appSrc.includes('الدخول المحلي على هذا الجهاز')); // local head entry not blocked by cloud approval
 assert.ok(appSrc.includes('cloudMode()&&!useLocal')); // local mode bypasses cloud gate, local password still checked below
 assert.ok(appSrc.includes('sendPasswordReset')); // cloud password recovery by email link
-console.log('family-portal core tests: 254/254 passed');
+
+// --- Backup / restore / reset for head of family (v0.12.5) ---
+const bkState=C.emptyState();
+bkState.members=[{id:'o1',name:'رب الأسرة',role:'owner',phone:'0500000001',email:'a@example.sa',pass:'hash'}];
+bkState.tasks=[{id:'t1',title:'مهمة'}];bkState.salary={basic:1000};bkState.budget.monthly=500;
+const bkParsed=C.parseLocalBackup(C.localBackupJson(bkState,Date.UTC(2026,11,24)));
+assert.equal(bkParsed.state.members[0].id,'o1'); // 1 new backup parses
+assert.equal(bkParsed.state.salary.basic,1000); // 2 salary in family backup
+assert.equal(C.parseLocalBackup(JSON.stringify({app:'family-portal',exportedAt:'2026-01-01',state:bkState})).state.tasks.length,1); // 3 old backup format still parses
+assert.throws(()=>C.parseLocalBackup('{"app":"other","state":{}}')); // 4 foreign file rejected
+assert.throws(()=>C.parseLocalBackup('not json')); // 5 invalid json rejected
+const bkReset=C.resetFamilyState(bkState);
+assert.equal(bkReset.members.length,1); // 6 reset keeps family accounts
+assert.equal(bkReset.tasks.length,0); // 7 reset clears family data
+assert.equal(bkReset.salary,null); // 8 reset clears salary data
+assert.equal(bkReset.budget.monthly,null); // 9 reset clears budget
+assert.ok(appSrc.includes('أخذ نسخة احتياطية')&&appSrc.includes('استعادة النسخة')&&appSrc.includes('إعادة ضبط البيانات')); // 10 three buttons in owner settings
+assert.ok(appSrc.includes('تحذير استعادة نسخة عائلتك')&&appSrc.includes('تحذير إعادة ضبط بيانات عائلتك')); // 11 warnings before restore/reset
+assert.ok(appSrc.includes('cloudActive()')); // 12 cloud restore/reset explicitly guarded
+console.log('family-portal core tests: 266/266 passed');

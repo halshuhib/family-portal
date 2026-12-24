@@ -1,7 +1,7 @@
 'use strict';
 const $=s=>document.querySelector(s), KEY='familyPortalV1', SESS='familyPortalSession';
 let state=load(), view='today', mailBox='inbox', pointsMonth='', lastTaskWhatsApp=null;
-function load(){try{const st=Object.assign(FamilyCore.emptyState(),JSON.parse(localStorage.getItem(KEY)||'{}'));st.messages=st.messages||[];st.salary=st.salary||null;st.requests=st.requests||[];st.expenses=st.expenses||[];st.budget=st.budget||{monthly:null,months:{}};st.wifeAllowance=st.wifeAllowance||{amount:null,period:'monthly'};st.wifeAllowanceMovements=st.wifeAllowanceMovements||[];st.wifeSupportRequests=st.wifeSupportRequests||[];st.reward=st.reward||{description:'',targetPoints:null};st.version='0.12.4';return st}catch{return FamilyCore.emptyState()}}
+function load(){try{const st=Object.assign(FamilyCore.emptyState(),JSON.parse(localStorage.getItem(KEY)||'{}'));st.messages=st.messages||[];st.salary=st.salary||null;st.requests=st.requests||[];st.expenses=st.expenses||[];st.budget=st.budget||{monthly:null,months:{}};st.wifeAllowance=st.wifeAllowance||{amount:null,period:'monthly'};st.wifeAllowanceMovements=st.wifeAllowanceMovements||[];st.wifeSupportRequests=st.wifeSupportRequests||[];st.reward=st.reward||{description:'',targetPoints:null};st.version='0.12.5';return st}catch{return FamilyCore.emptyState()}}
 function save(){localStorage.setItem(KEY,JSON.stringify(state));if(typeof queueCloudSync==='function')queueCloudSync()}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function uid(){return crypto.randomUUID?crypto.randomUUID():Date.now()+'-'+Math.random()}
@@ -11,7 +11,7 @@ function notice(t){const n=$('#notice');n.textContent=t;n.classList.remove('hidd
 function confirmBox(title,text){return new Promise(res=>{const m=$('#modal');$('#modalTitle').textContent=title;$('#modalText').textContent=text;m.classList.remove('hidden');$('#modalYes').onclick=()=>{m.classList.add('hidden');res(true)};$('#modalNo').onclick=()=>{m.classList.add('hidden');res(false)}})}
 function audit(action){state.audit.push({id:uid(),by:me()?.id||'setup',action,at:new Date().toISOString()})}
 
-// --- Firebase cloud sync (v0.12.4) ---
+// --- Firebase cloud sync (v0.12.5) ---
 let useLocal=false;
 let cloudUser=null,cloudFamilyId=null,cloudMe=null,cloudBootDone=false,cloudReady=false,cloudStatus='',cloudUnsub=null,lastSynced=null,syncQueue=Promise.resolve(),remoteParts={},remoteSingles={},remotePrivate={},pendingRemote=false,lastMigrationMessages=[];
 function cloudMode(){return typeof FamilyCloud!=='undefined'&&FamilyCloud.isConfigured()}
@@ -23,7 +23,7 @@ function queueCloudSync(){
   .catch(err=>{console.error(err);notice('حُفظ التغيير على هذا الجهاز وتعذرت مزامنته الآن. تحقق من الاتصال وسيُعاد عند الحفظ التالي.');lastSynced=prev;});
 }
 function assembleRemote(){
- const next=FamilyCore.emptyState();next.version='0.12.4';
+ const next=FamilyCore.emptyState();next.version='0.12.5';
  const merge=key=>{const map=new Map();for(const [k,docs] of Object.entries(remoteParts)){if(k.startsWith(key+':'))for(const d of docs)map.set(d.id,d)}return[...map.values()]};
  next.members=merge('members').map(m=>({...m,birthDate:(remotePrivate[m.id]||{}).birthDate||'',pass:''}));
  for(const col of ['tasks','shopping','events','messages','requests','expenses','wifeAllowanceMovements','wifeSupportRequests','audit'])next[col]=merge(col);
@@ -92,7 +92,27 @@ function cloudErrorText(err){
 function downloadLocalBackup(){
  const blob=new Blob([FamilyCore.localBackupJson(state)],{type:'application/json'});
  const a=document.createElement('a');a.href=URL.createObjectURL(blob);
- a.download='family-portal-local-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+ a.download='family-portal-backup-'+new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Riyadh'}).format(new Date())+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+}
+
+function cloudActive(){return cloudMode()&&cloudFamilyId&&!useLocal}
+async function restoreLocalBackupFile(input){
+ const file=input.files&&input.files[0];input.value='';if(!file)return;
+ const m=me();if(!m||m.role!=='owner')return notice('استعادة نسخة العائلة بيد رب الأسرة فقط.');
+ if(cloudActive())return notice('أنت داخل بالمزامنة السحابية: الاستعادة المحلية وحدها ستعود من السحابة، فلم تُستعد النسخة. ادخل بالدخول المحلي على هذا الجهاز للاستعادة المحلية، أو انتظر دعم استعادة سحابية كاملة.');
+ try{
+  const parsed=FamilyCore.parseLocalBackup(await file.text());
+  const owner=parsed.state.members.find(x=>x.role==='owner');
+  if(!owner||owner.id!==m.id)throw new Error('هذه النسخة ليست لعائلتك الحالية ولا تُستعاد في حسابك');
+  if(!await confirmBox('تحذير استعادة نسخة عائلتك','ستُستبدل بيانات عائلتك الحالية على هذا الجهاز بنسخة «'+file.name+'» المؤرخة '+(parsed.exportedAt||'--')+'، وفيها '+parsed.state.members.length+' فرد و'+parsed.state.tasks.length+' مهمة و'+parsed.state.shopping.length+' طلب مقاضي. خذ نسخة احتياطية أولًا إن لم تفعل. هل تؤكد الاستعادة؟'))return;
+  state=parsed.state;audit('استعادة رب الأسرة نسخة احتياطية لعائلته');save();view='settings';notice('استُعيدت نسخة عائلتك بنجاح.');render();
+ }catch(e){notice('تعذرت الاستعادة: '+e.message)}
+}
+async function resetFamilyData(){
+ const m=me();if(!m||m.role!=='owner')return notice('إعادة ضبط بيانات العائلة بيد رب الأسرة فقط.');
+ if(cloudActive())return notice('أنت داخل بالمزامنة السحابية: إعادة الضبط المحلية وحدها ستعود من السحابة، فلم تُعد ضبط البيانات. ادخل بالدخول المحلي على هذا الجهاز لإعادة الضبط المحلية، أو انتظر دعم إعادة ضبط سحابية كاملة.');
+ if(!await confirmBox('تحذير إعادة ضبط بيانات عائلتك','ستُمسح مهام عائلتك ومقاضيها ومواعيدها وبريدها الداخلي وطلبات الأبناء ومصروفاتها وبيانات الراتب والميزانية ومصروف الزوجة والمكافأة وسجلها على هذا الجهاز، وتبقى حسابات أفراد عائلتك وصلاحياتهم للدخول. لا تراجع بعدها إلا بنسخة احتياطية. هل تؤكد إعادة الضبط؟'))return;
+ state=FamilyCore.resetFamilyState(state);audit('إعادة ضبط رب الأسرة بيانات عائلته');save();view='settings';notice('أُعيد ضبط بيانات عائلتك، وبقيت حسابات أفرادها للدخول.');render();
 }
 function localFallbackCard(){
  const localOwner=state.members.find(m=>m.role==='owner');
@@ -488,12 +508,19 @@ function renderSettings(m){if(m.role!=='owner')return;const s=state.settings;
  <button class="primary">حفظ تصحيح الاسم وتاريخ الميلاد</button></form></section>
  <section class="card"><h3>تحديث جوال وبريد فرد</h3><p class="muted">هذا القسم لرقم الجوال والبريد فقط. تصحيح الاسم وتاريخ الميلاد من القسم أعلاه، وإعادة تعيين كلمة المرور المؤقتة أدناه، وكل فرد يستطيع تحديث جواله وبريده وكلمة مروره بنفسه من تبويب «بياناتي».</p><form id="editMember"><label>الفرد<select id="eMember">${memberOptions}</select></label><label>رقم الجوال<input id="ePhone" inputmode="tel" required placeholder="05xxxxxxxx"></label><label>البريد الإلكتروني<input id="eEmail" type="email" required></label><button class="primary">حفظ تحديث الجوال والبريد</button></form></section>
  <section class="card"><h3>إعادة تعيين كلمة مرور فرد</h3><p>في المزامنة السحابية يُرسل رابط استعادة إلى بريد الفرد ليضع كلمة مروره بنفسه، ولا تصل كلمة مروره إليك.</p><form id="resetPass"><label>الفرد<select id="rMember">${memberOptions}</select></label>${passField('rPass','كلمة المرور المؤقتة الجديدة (للنسخة المحلية فقط)',false)}<button class="primary">إرسال رابط الاستعادة</button></form></section>
+ <section class="card"><h3>النسخة الاحتياطية وإعادة ضبط بيانات عائلتك</h3>
+ <p>أنت رب الأسرة ومدير النظام: نسخة عائلتك تشمل أفرادها ومهامها ومقاضيها ومواعيدها وبريدها وطلباتها وراتبك وميزانيتها ومصروف الزوجة. ملف النسخة يحتوي تجزئات كلمات المرور، فاحتفظ به في مكان خاص ولا ترفعه أو ترسله لأحد.</p>
+ <p class="muted">الاستعادة وإعادة الضبط تعملان في الدخول المحلي على هذا الجهاز؛ أثناء المزامنة السحابية تُرفضان صراحة حتى لا تعود البيانات من السحابة وكأن شيئًا لم يتغير.</p>
+ <div class="row"><button id="backupFamily" type="button">أخذ نسخة احتياطية</button>
+ <button id="restoreFamily" type="button">استعادة النسخة</button>
+ <button id="resetFamily" class="danger" type="button">إعادة ضبط البيانات</button></div>
+ <input id="restoreFamilyFile" type="file" accept="application/json,.json" hidden></section>
  <section class="card"><h3>الصلاحيات الافتراضية القابلة للتعديل</h3><form id="perms">
  <label><input type="checkbox" id="wifePartner" ${s.wifePartner?'checked':''}> زوجتي شريكة إدارة بيت</label>
  <label><input type="checkbox" id="childShopping" ${s.childCanAddShopping?'checked':''}> الأبناء يضيفون طلبات مقاضي</label>
  <p class="muted">تكليف المهام من الأب أو الأم فقط، ويرفع الأبناء طلباتهم من تبويب طلبات الأبناء.</p>
  <label><input type="checkbox" id="childEvents" ${s.childSeesFamilyEvents?'checked':''}> الأبناء يرون مواعيد العائلة</label>
- <button class="primary">حفظ الصلاحيات</button></form></section>`;bindEyes();bindWhatsApp();
+ <button class="primary">حفظ الصلاحيات</button></form></section>`;bindEyes();bindWhatsApp();$('#backupFamily').onclick=()=>{downloadLocalBackup();notice('نُزّلت نسخة احتياطية لعائلتك. احتفظ بها في مكان خاص ولا ترسلها لأحد.')};$('#restoreFamily').onclick=()=>{if(cloudActive())return notice('أنت داخل بالمزامنة السحابية: الاستعادة المحلية وحدها ستعود من السحابة، فلم تُستعد النسخة. ادخل بالدخول المحلي على هذا الجهاز للاستعادة المحلية.');$('#restoreFamilyFile').click()};$('#restoreFamilyFile').onchange=e=>restoreLocalBackupFile(e.target);$('#resetFamily').onclick=resetFamilyData;
  const nameLabelForRole=role=>role==='wife'?'اسم الزوجة الكامل':role==='son'?'الاسم الأول للابن فقط':'الاسم الأول للابنة فقط';
  const namePreview=(role,entered)=>{const name=FamilyCore.normalizeName(entered);if(role==='wife')return name?'سيظهر اسمها كما أدخلته: '+name:'أدخل اسمها الكامل كما هو؛ لن يُلحق باسمك لأن نسبها يختلف.';const full=FamilyCore.memberNameForRole(role,name||(role==='son'?'اسم الابن':'اسم الابنة'),state.members);return 'أدخل الاسم الأول فقط، وسيظهر الاسم الكامل: '+full};
  const updateAddName=()=>{$('#mNameLabel').textContent=nameLabelForRole($('#mRole').value);$('#mNamePreview').textContent=namePreview($('#mRole').value,$('#mName').value)};

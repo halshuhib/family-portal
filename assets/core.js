@@ -2,7 +2,7 @@
 const FamilyCore=(()=>{
  const ROLES={owner:'مدير العائلة',wife:'الزوجة — شريكة إدارة البيت',son:'الابن',daughter:'الابنة'};
  const DEFAULT_SETTINGS={wifePartner:true,wifeSections:{tasks:true,shopping:true,events:true},childCanAddShopping:true,childCanAddTask:true,childSeesFamilyEvents:true};
- function emptyState(){return{version:'0.12.4',members:[],salary:null,tasks:[],shopping:[],events:[],messages:[],requests:[],expenses:[],budget:{monthly:null,months:{}},wifeAllowance:{amount:null,period:'monthly'},wifeAllowanceMovements:[],wifeSupportRequests:[],reward:{description:'',targetPoints:null},settings:structuredClone(DEFAULT_SETTINGS),audit:[]};}
+ function emptyState(){return{version:'0.12.5',members:[],salary:null,tasks:[],shopping:[],events:[],messages:[],requests:[],expenses:[],budget:{monthly:null,months:{}},wifeAllowance:{amount:null,period:'monthly'},wifeAllowanceMovements:[],wifeSupportRequests:[],reward:{description:'',targetPoints:null},settings:structuredClone(DEFAULT_SETTINGS),audit:[]};}
  function isParent(m){return m&&(m.role==='owner'||m.role==='wife');}
  function can(m,action,settings=DEFAULT_SETTINGS){
   if(!m)return false; if(m.role==='owner')return true;
@@ -245,11 +245,40 @@ const FamilyCore=(()=>{
   for(const d of docs){if(d.data&&'pass' in d.data)delete d.data.pass;}
   return{ok:true,errors,warnings,docs,counts};
  }
- function localBackupJson(state){
+ function localBackupJson(state,now=Date.now()){
   // Full local backup for the head of family's own device only: it contains
   // password hashes, so it is downloaded locally and never uploaded anywhere.
-  return JSON.stringify({exportedAt:new Date().toISOString(),app:'family-portal',state},null,2);
+  return JSON.stringify({kind:'family-portal-family-backup',scope:'family',version:'0.12.5',
+   exportedAt:new Date(now).toISOString(),app:'family-portal',state},null,2);
  }
- return{ROLES,DEFAULT_SETTINGS,AGE_BANDS,emptyState,buildCloudMigration,localBackupJson,isParent,isChild,can,visibleTask,visibleEvent,duplicateShopping,todayItems,normalizePhone,normalizeEmail,validPhone,validEmail,findByLogin,duplicateMember,normalizeName,ownerMember,isChildRole,childFirstName,displayName,memberNameForRole,validateMemberName,canOwnerCorrectMember,validateMemberCorrection,applyMemberCorrection,validateContactUpdate,applyContactUpdate,canUpdateOwnContact,canOwnerUpdateContact,validNewPassword,whatsappMessage,canMail,mailRecipients,visibleMail,unreadMail,validBirthDate,ageFromBirthDate,formatAge,canSeeBirthDate,upcomingBirthdays,canSeeSalary,salaryDateForMonth,nextSalaryDate,salaryCountdown,salaryTotals,ageBand,canAssignTask,canClaimTask,canApproveTask,monthKeyOf,taskPointsInMonth,approvedTasksInMonth,pointsMonths,rewardAchieved,validRequest,visibleRequest,canDecideRequest,canPurchaseRequest,budgetForMonth,budgetSummary,fundingSourceForApprover,requestFundingSource,expenseFundingSource,fundingSourceLabel,canSetWifeAllowance,validWifeAllowance,allowancePeriod,wifeAllowanceSummary,WIFE_MOVEMENT_LABELS,validMoneyAmount,canRecordWifeSpend,canRequestWifeSupport,canDecideWifeSupport,canTopUpWifeAllowance,validWifeSupportRequest,wifeSupportSummary,canReturnWifeSupport,validWifeSupportReturn,validWifeSpend,wifeAllowanceLedger,whatsappPhone,taskWhatsappMessage,whatsappLink,taskAssignmentMail,activeAssignedTasks,taskDueAlerts,headerDateLine};
+ function parseLocalBackup(input){
+  let obj=input;
+  if(typeof input==='string'){try{obj=JSON.parse(input)}catch(e){throw new Error('الملف ليس نسخة احتياطية صالحة؛ اختر ملف نسخة بوابة عائلتنا الذي نزّلته')}}
+  if(!obj||obj.app!=='family-portal'||!obj.state||typeof obj.state!=='object')
+   throw new Error('هذه ليست نسخة احتياطية لبوابة عائلتنا؛ اختر ملف نسختها');
+  const raw=obj.state;
+  if(!Array.isArray(raw.members)||!raw.members.some(m=>m&&m.role==='owner'))
+   throw new Error('نسخة العائلة ناقصة أو تالفة: لا حساب رب أسرة فيها');
+  const st={...emptyState(),...JSON.parse(JSON.stringify(raw))};
+  for(const k of['tasks','shopping','events','messages','requests','expenses','wifeAllowanceMovements','wifeSupportRequests','audit'])
+   if(!Array.isArray(st[k]))st[k]=[];
+  st.salary=st.salary||null;st.budget=st.budget||{monthly:null,months:{}};
+  st.wifeAllowance=st.wifeAllowance||{amount:null,period:'monthly'};
+  st.reward=st.reward||{description:'',targetPoints:null};
+  st.settings={...structuredClone(DEFAULT_SETTINGS),...(st.settings||{})};
+  st.version='0.12.5';
+  return{exportedAt:obj.exportedAt||null,state:st};
+ }
+ // إعادة ضبط بيانات العائلة لرب الأسرة: تبقى حسابات الأفراد والصلاحيات للدخول،
+ // وتُمسح بيانات البيت اليومية والراتب والميزانية والمصروف والمكافأة والسجل.
+ function resetFamilyState(state){
+  const next=JSON.parse(JSON.stringify(state));
+  next.tasks=[];next.shopping=[];next.events=[];next.messages=[];next.requests=[];
+  next.expenses=[];next.salary=null;next.budget={monthly:null,months:{}};
+  next.wifeAllowance={amount:null,period:'monthly'};next.wifeAllowanceMovements=[];
+  next.wifeSupportRequests=[];next.reward={description:'',targetPoints:null};next.audit=[];
+  next.version='0.12.5';return next;
+ }
+ return{ROLES,DEFAULT_SETTINGS,AGE_BANDS,emptyState,buildCloudMigration,localBackupJson,parseLocalBackup,resetFamilyState,isParent,isChild,can,visibleTask,visibleEvent,duplicateShopping,todayItems,normalizePhone,normalizeEmail,validPhone,validEmail,findByLogin,duplicateMember,normalizeName,ownerMember,isChildRole,childFirstName,displayName,memberNameForRole,validateMemberName,canOwnerCorrectMember,validateMemberCorrection,applyMemberCorrection,validateContactUpdate,applyContactUpdate,canUpdateOwnContact,canOwnerUpdateContact,validNewPassword,whatsappMessage,canMail,mailRecipients,visibleMail,unreadMail,validBirthDate,ageFromBirthDate,formatAge,canSeeBirthDate,upcomingBirthdays,canSeeSalary,salaryDateForMonth,nextSalaryDate,salaryCountdown,salaryTotals,ageBand,canAssignTask,canClaimTask,canApproveTask,monthKeyOf,taskPointsInMonth,approvedTasksInMonth,pointsMonths,rewardAchieved,validRequest,visibleRequest,canDecideRequest,canPurchaseRequest,budgetForMonth,budgetSummary,fundingSourceForApprover,requestFundingSource,expenseFundingSource,fundingSourceLabel,canSetWifeAllowance,validWifeAllowance,allowancePeriod,wifeAllowanceSummary,WIFE_MOVEMENT_LABELS,validMoneyAmount,canRecordWifeSpend,canRequestWifeSupport,canDecideWifeSupport,canTopUpWifeAllowance,validWifeSupportRequest,wifeSupportSummary,canReturnWifeSupport,validWifeSupportReturn,validWifeSpend,wifeAllowanceLedger,whatsappPhone,taskWhatsappMessage,whatsappLink,taskAssignmentMail,activeAssignedTasks,taskDueAlerts,headerDateLine};
 })();
 if(typeof module!=='undefined')module.exports=FamilyCore;

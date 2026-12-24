@@ -1,7 +1,7 @@
 'use strict';
 const $=s=>document.querySelector(s), KEY='familyPortalV1', SESS='familyPortalSession';
 let state=load(), view='today', mailBox='inbox', pointsMonth='', lastTaskWhatsApp=null;
-function load(){try{const st=Object.assign(FamilyCore.emptyState(),JSON.parse(localStorage.getItem(KEY)||'{}'));st.messages=st.messages||[];st.salary=st.salary||null;st.requests=st.requests||[];st.expenses=st.expenses||[];st.budget=st.budget||{monthly:null,months:{}};st.wifeAllowance=st.wifeAllowance||{amount:null,period:'monthly'};st.wifeAllowanceMovements=st.wifeAllowanceMovements||[];st.wifeSupportRequests=st.wifeSupportRequests||[];st.reward=st.reward||{description:'',targetPoints:null};st.version='0.12.10';return st}catch{return FamilyCore.emptyState()}}
+function load(){try{const st=Object.assign(FamilyCore.emptyState(),JSON.parse(localStorage.getItem(KEY)||'{}'));st.messages=st.messages||[];st.salary=st.salary||null;st.requests=st.requests||[];st.expenses=st.expenses||[];st.budget=st.budget||{monthly:null,months:{}};st.wifeAllowance=st.wifeAllowance||{amount:null,period:'monthly'};st.wifeAllowanceMovements=st.wifeAllowanceMovements||[];st.wifeSupportRequests=st.wifeSupportRequests||[];st.reward=st.reward||{description:'',targetPoints:null};st.version='0.12.11';return st}catch{return FamilyCore.emptyState()}}
 function save(){localStorage.setItem(KEY,JSON.stringify(state));if(typeof queueCloudSync==='function')queueCloudSync()}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function uid(){return crypto.randomUUID?crypto.randomUUID():Date.now()+'-'+Math.random()}
@@ -11,7 +11,7 @@ function notice(t){const n=$('#notice');n.textContent=t;n.classList.remove('hidd
 function confirmBox(title,text){return new Promise(res=>{const m=$('#modal');$('#modalTitle').textContent=title;$('#modalText').textContent=text;m.classList.remove('hidden');$('#modalYes').onclick=()=>{m.classList.add('hidden');res(true)};$('#modalNo').onclick=()=>{m.classList.add('hidden');res(false)}})}
 function audit(action){state.audit.push({id:uid(),by:me()?.id||'setup',action,at:new Date().toISOString()})}
 
-// --- Firebase cloud sync (v0.12.10) ---
+// --- Firebase cloud sync (v0.12.11) ---
 let useLocal=false;
 let cloudUser=null,cloudFamilyId=null,cloudMe=null,cloudBootDone=false,cloudReady=false,cloudStatus='',cloudUnsub=null,lastSynced=null,syncQueue=Promise.resolve(),remoteParts={},remoteSingles={},remotePrivate={},pendingRemote=false,lastMigrationMessages=[];
 function cloudMode(){return typeof FamilyCloud!=='undefined'&&FamilyCloud.isConfigured()}
@@ -23,7 +23,7 @@ function queueCloudSync(){
   .catch(err=>{console.error(err);notice('حُفظ التغيير على هذا الجهاز وتعذرت مزامنته الآن. تحقق من الاتصال وسيُعاد عند الحفظ التالي.');lastSynced=prev;});
 }
 function assembleRemote(){
- const next=FamilyCore.emptyState();next.version='0.12.10';
+ const next=FamilyCore.emptyState();next.version='0.12.11';
  const merge=key=>{const map=new Map();for(const [k,docs] of Object.entries(remoteParts)){if(k.startsWith(key+':'))for(const d of docs)map.set(d.id,d)}return[...map.values()]};
  // لا تمسح المزامنة كلمة المرور المحلية: تُحفظ تجزئتها مطابقة بالبريد أو الجوال
  // حتى يبقى الدخول المحلي على هذا الجهاز ممكنًا بعد أي مزامنة سحابية.
@@ -68,68 +68,55 @@ function startCloudSubscription(){
   render();
  });
 }
-let waitingPoll=null,approvalWatch=null,approvalWatchUid=null,handleGeneration=0,cloudErrorDetail='';
+let handleGeneration=0,cloudErrorDetail='';
+// بوابة دخول معاد بناؤها (v0.12.11): لا شاشة انتظار اعتماد ولا قراءة
+// systemOwners من العميل إطلاقًا. المسار واحد بسيط: إن وُجد ربط عائلة
+// وعضوية دخل الفرد عائلته، وإلا فُتح «إعداد بوابة العائلة» مباشرة.
+// الاعتماد يتحقق منه خادم Firebase بقواعده لحظة إنشاء العائلة نفسها:
+// حساب حسين المسجل مديرًا للنظام ينشئها، وغير المعتمد يُرفض صراحة عند
+// الإنشاء. هكذا لا انتظار كاذب بسبب قراءة عميل فاشلة أو ذاكرة قديمة.
 async function handleCloudUser(user,forceServer){
  const generation=++handleGeneration;
  cloudUser=user;cloudBootDone=true;
- if(!user){cloudFamilyId=null;cloudMe=null;cloudStatus='';cloudErrorDetail='';stopApprovalWatch();if(cloudUnsub)cloudUnsub();cloudUnsub=null;render();return}
+ if(!user){cloudFamilyId=null;cloudMe=null;cloudStatus='';cloudErrorDetail='';if(cloudUnsub)cloudUnsub();cloudUnsub=null;render();return}
  try{
-  // فحصا ربط العائلة والاعتماد بالتوازي: خطأ أحدهما لا يحجب الآخر، فرفض
-  // قراءة userFamilies غير الموجود لا يمنع ظهور الاعتماد والتحول للإعداد.
-  const [familyResult,ownerResult]=await Promise.allSettled([
-   FamilyCloud.familyIdFor(user.uid,forceServer),
-   FamilyCloud.isSystemOwner(user.uid,forceServer)]);
-  if(generation!==handleGeneration)return cloudStatus; // نتيجة قديمة متأخرة لا تكتب فوق الأحدث
-  const familyId=familyResult.status==='fulfilled'?familyResult.value:null;
-  const approved=ownerResult.status==='fulfilled'&&ownerResult.value;
+  const familyId=await FamilyCloud.familyIdFor(user.uid,forceServer);
+  if(generation!==handleGeneration)return cloudStatus;
   if(familyId){
    const member=await FamilyCloud.memberDoc(familyId,user.uid);
    if(generation!==handleGeneration)return cloudStatus;
-   if(!member&&!approved){cloudStatus='not-linked';cloudErrorDetail='';startApprovalWatch(user);render();return cloudStatus}
-   if(member){cloudFamilyId=familyId;cloudMe=member;cloudStatus='';cloudErrorDetail='';stopApprovalWatch();startCloudSubscription();render();return 'family'}
-   // ربط عائلة بلا عضوية ورب الأسرة معتمد: الإعداد/الترحيل يصلحه بدل انتظار لا ينتهي.
+   if(member){cloudFamilyId=familyId;cloudMe=member;cloudStatus='';cloudErrorDetail='';startCloudSubscription();render();return 'family'}
+   // ربط بلا عضوية: الإعداد/الترحيل يصلحه مباشرة بدل انتظار لا ينتهي.
   }
-  if(approved){cloudStatus='owner-setup';cloudErrorDetail='';stopApprovalWatch();render();return cloudStatus}
-  const failure=[familyResult,ownerResult].find(r=>r.status==='rejected');
-  if(failure)throw failure.reason;
-  cloudStatus='waiting-approval';cloudErrorDetail='';startApprovalWatch(user);render();return cloudStatus;
+  cloudStatus='owner-setup';cloudErrorDetail='';render();return cloudStatus;
  }catch(err){
   if(generation!==handleGeneration)return cloudStatus;
-  console.error(err);cloudStatus='error';cloudErrorDetail=cloudErrorText(err);startApprovalWatch(user);render();return cloudStatus}
+  // تعذر قراءة ربط العائلة لا يحبس رب الأسرة: يُفتح الإعداد مباشرة مع
+  // تحذير صريح، وإنشاء العائلة نفسه يتحقق منه الخادم بقواعده.
+  console.error(err);cloudStatus='owner-setup';cloudErrorDetail=cloudErrorText(err);render();return cloudStatus}
 }
-function stopApprovalWatch(){if(approvalWatch)approvalWatch();approvalWatch=null;approvalWatchUid=null}
-function startApprovalWatch(user){
- if(!user||approvalWatchUid===user.uid)return;
- stopApprovalWatch();approvalWatchUid=user.uid;
- approvalWatch=FamilyCloud.watchSystemOwner(user.uid,exists=>{
-  if(exists&&cloudUser&&cloudUser.uid===user.uid)handleCloudUser(user,true);
- },err=>{console.error('approval watch',err)});
-}
-// زر تحديث الحالة: مؤشر عمل ظاهر ونتيجة صريحة وقراءة من الخادم مباشرة،
-// فلا يبدو الزر ميتًا إن بقيت الحالة كما هي.
+// زر إعادة التحقق: مؤشر عمل ظاهر ونتيجة صريحة، فلا يبدو الزر ميتًا.
 async function refreshCloudStatus(btn){
  if(!cloudUser)return;
  const old=btn?btn.textContent:'';
- if(btn){btn.disabled=true;btn.textContent='جارٍ التحقق من الاعتماد…'}
+ if(btn){btn.disabled=true;btn.textContent='جارٍ التحقق من حسابك…'}
  try{
   const st=await Promise.race([handleCloudUser(cloudUser,true),
    new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')),15000))]);
-  if(st==='owner-setup')notice('تم الاعتماد. أكمل إعداد بوابة عائلتك الآن.');
+  if(st==='owner-setup')notice(cloudErrorDetail||'أنت داخل بحسابك. أكمل إعداد بوابة عائلتك الآن.');
   else if(st==='family')notice('أنت داخل بوابة عائلتك.');
-  else if(st==='waiting-approval')notice('لم يظهر الاعتماد بعد. تحقق أن تسجيل مدير النظام اكتمل في Firebase ثم اضغط تحديث الحالة مرة أخرى.');
-  else if(st==='error')notice(cloudErrorDetail||'تعذر التحقق الآن. تحقق من الاتصال واضغط تحديث الحالة مرة أخرى.');
-  else notice('تعذر التحقق الآن. تحقق من الاتصال واضغط تحديث الحالة مرة أخرى.');
- }catch(e){notice('تعذر التحقق الآن. تحقق من الاتصال واضغط تحديث الحالة مرة أخرى.')}
+  else notice('تعذر التحقق الآن. تحقق من الاتصال وحاول مرة أخرى.');
+ }catch(e){notice('تعذر التحقق الآن. تحقق من الاتصال وحاول مرة أخرى.')}
  finally{if(btn&&document.body.contains(btn)){btn.disabled=false;btn.textContent=old}}
 }
 function cloudErrorText(err){
  const code=String(err&&err.code||err&&err.message||'');
- if(code.includes('permission-denied'))return 'تعذر الوصول إلى بيانات العائلة. قد تكون قواعد العزل لم تُنشر بعد في Firebase أو حسابك غير مرتبط بالعائلة.';
+ if(code.includes('permission-denied'))return 'رفض خادم Firebase العملية: هذا الحساب غير معتمد لإنشاء بوابة العائلة، أو قواعد العزل غير منشورة. حساب رب الأسرة المعتمد المسجل مديرًا للنظام ينشئ البوابة مباشرة دون انتظار.';
  if(code.includes('auth/invalid-credential')||code.includes('auth/wrong-password')||code.includes('auth/user-not-found'))return 'رقم الجوال أو البريد أو كلمة المرور غير صحيحة. تحقق وحاول مرة أخرى.';
  if(code.includes('auth/email-already-in-use'))return 'هذا البريد مسجل أصلًا. سجّل الدخول به بدل إنشاء حساب جديد.';
  if(code.includes('auth/weak-password'))return 'كلمة المرور قصيرة. اجعلها 8 أحرف أو أكثر.';
  if(code.includes('phone-not-registered'))return 'رقم الجوال غير مسجل في بوابة العائلة. تحقق من الرقم أو ادخل بالبريد.';
- if(code.includes('unavailable')||code.includes('network'))return 'تعذر الوصول إلى Firebase من هذا المتصفح الآن. إن كنت داخل متصفح واتساب المدمج فافتح الرابط في سفاري مباشرة، ثم اضغط تحديث الحالة.';
+ if(code.includes('unavailable')||code.includes('network'))return 'تعذر الوصول إلى Firebase من هذا المتصفح الآن. إن كنت داخل متصفح واتساب المدمج فافتح الرابط في سفاري مباشرة، ثم أعد المحاولة.';
  return 'تعذر إتمام العملية الآن. تحقق من البيانات والاتصال وحاول مرة أخرى.';
 }
 function downloadLocalBackup(){
@@ -172,7 +159,7 @@ function renderCloudLogin(app){
   <li>إن أنشأت حساب رب الأسرة <b>السحابي لهذه البوابة</b> من قبل: ادخل من نموذج «تسجيل الدخول» التالي بكلمة المرور التي أنشأته بها، ولا تنشئه ثانية.</li>
   <li>إن لم تنشئه بعد: <b>لا تستخدم نموذج الدخول</b>، فسيردك برسالة «غير صحيحة» لأن الحساب غير موجود أصلًا. أنشئه مرة واحدة من نموذج «حساب رب الأسرة لأول مرة» أسفل الصفحة ببريدك المعتمد وكلمة مرور تختارها لهذه البوابة.</li>
   <li>كلمة مرور بوابة العائلات التجارية أو كلمة مرورك المحلية على جهاز آخر لا تفتح هذا الدخول السحابي، إلا إن كنت أنشأت هذا الحساب السحابي بها نفسها.</li>
-  <li>إن ظهرت «بانتظار اعتماد حساب رب الأسرة» فكلمة مرورك صحيحة والدخول متوقف على تسجيل حسابك مديرًا للنظام في Firebase ونشر قواعد العزل، لا على كلمة المرور.</li>
+  <li>بعد الدخول تُفتح «إعداد بوابة العائلة» مباشرة دون شاشة انتظار؛ يتحقق خادم Firebase من اعتماد حسابك لحظة إنشاء البوابة نفسها.</li>
   <li>على كمبيوترك حيث عائلتك المحلية: اضغط «دخول محلي كرب أسرة على هذا الجهاز» وادخل بجوالك أو بريدك وكلمة مرورك المحلية، دون انتظار السحابة.</li>
  </ol></section>
  <section class="card"><h2>تسجيل الدخول</h2>
@@ -182,7 +169,7 @@ function renderCloudLogin(app){
  <p class="muted">إن نسيت كلمة المرور السحابية اكتب بريدك أعلاه واضغط زر الاستعادة؛ يصلك رابط واحد تضع منه كلمة جديدة بنفسك، ولا تطلب رابطًا ثانيًا قبل فتحه لأن الجديد يلغي السابق.</p><button id="cloudReset" type="button">نسيت كلمة المرور — أرسل رابط استعادة لبريدي</button></section>
  ${localFallbackCard()}
  ${localOwner?`<section class="card"><h3>ترحيل بيانات هذا الجهاز</h3><p>وجدنا عائلة محلية على هذا الجهاز (${state.members.length} فرد). رحّلها مرة واحدة من الكمبيوتر الذي فيه البيانات، دون حذف النسخة المحلية.</p><button id="startMigration" class="primary">بدء ترحيل بيانات هذا الجهاز</button></section>`:''}
- <section class="card"><h3>حساب رب الأسرة لأول مرة</h3><p class="muted">إن أنشأت هذا الحساب من قبل فلا تنشئه ثانية؛ ادخل من نموذج تسجيل الدخول أعلاه. ينشئ رب الأسرة حسابه ببريده المعتمد مرة واحدة، ثم يُسجَّل مديرًا للنظام من وحدة تحكم Firebase قبل إنشاء العائلة؛ وقبل هذا التسجيل تظهر شاشة انتظار الاعتماد وهي ليست خطأ في كلمة المرور. أفراد العائلة لا يسجلون أنفسهم؛ ينشئ رب الأسرة حساباتهم.</p>
+ <section class="card"><h3>حساب رب الأسرة لأول مرة</h3><p class="muted">إن أنشأت هذا الحساب من قبل فلا تنشئه ثانية؛ ادخل من نموذج تسجيل الدخول أعلاه. ينشئ رب الأسرة حسابه ببريده المعتمد مرة واحدة ويُسجَّل مديرًا للنظام من وحدة تحكم Firebase؛ وبعد الدخول تُفتح إعداد بوابة العائلة مباشرة ويتحقق الخادم من الاعتماد لحظة الإنشاء، فلا شاشة انتظار. أفراد العائلة لا يسجلون أنفسهم؛ ينشئ رب الأسرة حساباتهم.</p>
  <form id="ownerSignup"><label>بريد رب الأسرة المعتمد<input id="ownerEmail" type="email" required autocomplete="email"></label>${passField('ownerPass','كلمة المرور')}<button class="primary">إنشاء حساب رب الأسرة</button></form></section>`;
  bindEyes();bindLocalEntry();
  $('#cloudReset').onclick=async()=>{const id=$('#identifier').value.trim();if(!id.includes('@'))return notice('اكتب بريدك الإلكتروني في حقل الدخول أولًا ثم اضغط زر الاستعادة.');try{await FamilyCloud.sendPasswordReset(id);notice('أُرسل رابط استعادة واحد إلى بريدك. افتحه وضع كلمة مرور جديدة بنفسك، ولا تطلب رابطًا آخر قبل فتحه.')}catch(err){notice(cloudErrorText(err))}};
@@ -192,36 +179,30 @@ function renderCloudLogin(app){
  const mig=$('#startMigration');if(mig)mig.onclick=()=>{view='migrate';render()};
  $('#ownerSignup').onsubmit=async e=>{e.preventDefault();if($('#ownerPass').value.length<8)return notice('كلمة المرور قصيرة. اجعلها 8 أحرف أو أكثر.');try{await FamilyCloud.signUpOwner($('#ownerEmail').value,$('#ownerPass').value)}catch(err){notice(cloudErrorText(err));if(String(err&&err.code||'').includes('email-already-in-use')){const id=$('#identifier');id.value=$('#ownerEmail').value;$('#cloudLogin').scrollIntoView({behavior:'smooth',block:'center'});$('#pass').focus()}}};
 }
-function renderCloudWaiting(app){
- app.innerHTML=`<section class="card"><h2>${cloudStatus==='error'?'تعذر تحميل بوابة العائلة':'بانتظار اعتماد حساب رب الأسرة'}</h2>
- <p>${cloudStatus==='error'?(cloudErrorDetail||'تعذر الوصول إلى Firebase الآن. قد تكون قواعد العزل لم تُنشر بعد، أو الاتصال متعذرًا.')+' هذا خطأ وصول صريح، وليس معناه أن الاعتماد غير موجود.':'حسابك أُنشئ، لكن إنشاء العائلة لا يفتح إلا بعد تسجيل هذا الحساب مديرًا للنظام في Firebase. أفراد العائلة يدخلون بالحسابات التي ينشئها رب الأسرة لهم.'}</p>
- <p>البريد: <strong>${esc(cloudUser.email||'--')}</strong></p>
- <p>معرّف الحساب لتسجيل مدير النظام: <strong dir="ltr">${esc(cloudUser.uid)}</strong></p>
- <p><b>أنت مسجل دخولك أصلًا، ولا تحتاج كلمة مرور مرة أخرى.</b> بعد تسجيل حسابك مديرًا للنظام ونشر قواعد العزل في Firebase اضغط «تحديث الحالة»؛ ستتحول هذه الشاشة مباشرة إلى ${state.members.some(m=>m.role==='owner')?'«ترحيل بيانات هذا الجهاز» لنقل عائلتك المحلية إلى السحابة':'«إعداد بوابة العائلة» لإدخال اسمك وجوالك وتاريخ ميلادك مرة واحدة ثم إنشاء بوابة عائلتك'}. وتعيد البوابة التحقق تلقائيًا كل ١٥ ثانية ما دمت في هذه الشاشة.</p>
- <div class="row"><button id="cloudRefresh" type="button" class="primary">تحديث الحالة</button><button id="cloudLogout" type="button">تسجيل الخروج</button></div></section>${localFallbackCard()}`;bindLocalEntry();
- $('#cloudRefresh').onclick=e=>refreshCloudStatus(e.currentTarget);
- $('#cloudLogout').onclick=async e=>{const b=e.currentTarget;b.disabled=true;b.textContent='جارٍ تسجيل الخروج…';try{await FamilyCloud.signOut()}catch(err){b.disabled=false;b.textContent='تسجيل الخروج';notice(cloudErrorText(err))}};
- clearTimeout(waitingPoll);
- waitingPoll=setTimeout(()=>{if(cloudUser&&['waiting-approval','error','not-linked'].includes(cloudStatus))handleCloudUser(cloudUser,true)},15000);
-}
 function renderOwnerSetup(app){
  const localOwner=state.members.find(m=>m.role==='owner');
  if(localOwner&&view!=='profile-setup'){renderMigration(app);return}
  app.innerHTML=`<section class="card"><h2>إعداد بوابة العائلة</h2>
- <p>أنت مدير النظام ورب الأسرة. أدخل بياناتك مرة واحدة، ثم أنشئ حسابات زوجتك وأبنائك من إعدادات العائلة.</p>
+ <p><b>أنت داخل بحسابك ${esc(cloudUser.email||'')} مباشرة، دون شاشة انتظار.</b> أدخل بياناتك مرة واحدة واضغط «إنشاء بوابة عائلتي»؛ يتحقق خادم Firebase من اعتماد حسابك لحظة الإنشاء نفسها، ثم أنشئ حسابات زوجتك وأبنائك من إعدادات العائلة.</p>
+ ${cloudErrorDetail?`<p><b>تنبيه:</b> ${esc(cloudErrorDetail)} يمكنك إكمال الإعداد الآن أو إعادة التحقق.</p>`:''}
  <form id="ownerSetup"><label>اسمك الكامل (رب الأسرة)<input id="name" required autocomplete="name"></label>
  <label>رقم الجوال<input id="phone" inputmode="tel" required autocomplete="tel" placeholder="05xxxxxxxx"></label>
  <label>البريد الإلكتروني<input value="${esc(cloudUser.email||'')}" disabled></label>
  <label>تاريخ ميلادك<input id="birthDate" type="date" max="${todayStr()}"></label>
- <button class="primary">إنشاء بوابة عائلتي</button></form></section>`;
+ <button class="primary">إنشاء بوابة عائلتي</button></form>
+ <div class="row"><button id="cloudRefresh" type="button">إعادة التحقق من حسابي</button><button id="cloudLogout" type="button">تسجيل الخروج</button></div></section>${localFallbackCard()}`;bindLocalEntry();
+ $('#cloudRefresh').onclick=e=>refreshCloudStatus(e.currentTarget);
+ $('#cloudLogout').onclick=async e=>{const b=e.currentTarget;b.disabled=true;b.textContent='جارٍ تسجيل الخروج…';try{await FamilyCloud.signOut()}catch(err){b.disabled=false;b.textContent='تسجيل الخروج';notice(cloudErrorText(err))}};
  $('#ownerSetup').onsubmit=async e=>{e.preventDefault();
   if(!FamilyCore.validPhone($('#phone').value))return notice('رقم الجوال غير صحيح. أدخل رقمًا سعوديًا يبدأ بـ05.');
   if($('#birthDate').value&&!FamilyCore.validBirthDate($('#birthDate').value,todayStr()))return notice('تاريخ الميلاد غير صحيح.');
+  const btn=e.target.querySelector('button.primary');btn.disabled=true;btn.textContent='جارٍ إنشاء بوابة عائلتك…';
   try{
    const familyId=await FamilyCloud.ensureOwnerFamily(cloudUser,{name:FamilyCore.normalizeName($('#name').value),phone:$('#phone').value,birthDate:$('#birthDate').value||''});
-   cloudFamilyId=familyId;cloudMe=await FamilyCloud.memberDoc(familyId,cloudUser.uid);cloudStatus='';
+   cloudFamilyId=familyId;cloudMe=await FamilyCloud.memberDoc(familyId,cloudUser.uid);cloudStatus='';cloudErrorDetail='';
+   if(!cloudMe)throw new Error('permission-denied');
    startCloudSubscription();notice('أُنشئت بوابة عائلتك. أدخل أفراد عائلتك من إعدادات العائلة.');
-  }catch(err){notice(cloudErrorText(err))}
+  }catch(err){btn.disabled=false;btn.textContent='إنشاء بوابة عائلتي';notice(cloudErrorText(err))}
  };
 }
 function renderMigration(app){
@@ -238,7 +219,7 @@ function renderMigration(app){
  <label><input id="migBackupDone" type="checkbox" required> نزّلت النسخة الاحتياطية المحلية واحتفظت بها على جهازي</label>
  <button class="primary">ترحيل العائلة الآن</button></form>
  <div id="migrationOut">${lastMigrationMessages.map(x=>`<h4>رسالة واتساب لـ${esc(x.name)}</h4><textarea rows="6" readonly>${esc(x.text)}</textarea>`).join('')}</div>
- <p class="muted">إن لم يُسجَّل حسابك مديرًا للنظام بعد في Firebase سيتوقف الترحيل قبل كتابة بيانات العائلة ويعرض معرّف حسابك.</p></section>`;
+ <p class="muted">يتحقق خادم Firebase من اعتماد حسابك لحظة كتابة الترحيل نفسها؛ إن رفض ظهر سبب صريح ولم تُكتب بيانات العائلة.</p></section>`;
  bindEyes();
  $('#downloadBackup').onclick=()=>{downloadLocalBackup();notice('نُزّلت النسخة الاحتياطية المحلية. احتفظ بها على جهازك ولا ترفعها لأي مكان.')};
  $('#migrationForm').onsubmit=async e=>{
@@ -257,8 +238,7 @@ function renderMigration(app){
     }
     cloudUser=user;
    }
-   if(!await FamilyCloud.isSystemOwner(user.uid,true)){cloudStatus='waiting-approval';render();return}
-   const existingFamily=await FamilyCloud.familyIdFor(user.uid);
+   const existingFamily=await FamilyCloud.familyIdFor(user.uid,true).catch(()=>null);
    const familyId=existingFamily||('family-'+user.uid);
    const mapKey='familyPortalMigrationMap';
    const idMap=JSON.parse(localStorage.getItem(mapKey)||'{}');
@@ -301,7 +281,6 @@ function render(){
   if(!cloudBootDone){app.innerHTML='<section class="card"><h2>بوابة عائلتنا</h2><p>جارٍ التحقق من تسجيل الدخول والمزامنة…</p></section>';return}
   if(view==='migrate'&&!cloudFamilyId){renderMigration(app);return}
   if(!cloudUser){renderCloudLogin(app);return}
-  if(cloudStatus==='waiting-approval'||cloudStatus==='not-linked'||cloudStatus==='error'){renderCloudWaiting(app);return}
   if(cloudStatus==='owner-setup'){renderOwnerSetup(app);return}
   if(cloudFamilyId&&!cloudReady){app.innerHTML='<section class="card"><h2>بوابة عائلتنا</h2><p>جارٍ مزامنة بيانات عائلتك…</p></section>';return}
  }
@@ -636,9 +615,9 @@ function renderSettings(m){if(m.role!=='owner')return;const s=state.settings;
 const homeBtn=$('#homeBtn');if(homeBtn)homeBtn.onclick=async e=>{
  view='today';if(location.hash)history.replaceState(null,'',location.pathname+location.search);
  window.scrollTo({top:0,behavior:'smooth'});
- // في شاشة انتظار الاعتماد «الرئيسية» هي هذه الشاشة نفسها: أعد التحقق من
- // الاعتماد من الخادم وأظهر النتيجة، بدل إعادة رسم الشاشة نفسها بصمت.
- if(cloudMode()&&!useLocal&&cloudUser&&['waiting-approval','error','not-linked'].includes(cloudStatus)){await refreshCloudStatus(e.currentTarget);return}
+ // في شاشة إعداد بوابة العائلة «الرئيسية» هي هذه الشاشة نفسها: أعد التحقق
+ // من الحساب وأظهر النتيجة، بدل إعادة رسم الشاشة نفسها بصمت.
+ if(cloudMode()&&!useLocal&&cloudUser&&cloudStatus==='owner-setup'){await refreshCloudStatus(e.currentTarget);return}
  if(cloudMode()&&!useLocal&&!cloudUser){render();notice('هذه الصفحة الرئيسية. ادخل من نموذج تسجيل الدخول ببريدك المعتمد وكلمة مرورك السحابية.');return}
  render();notice('أنت في الصفحة الرئيسية — لوحة اليوم.')};
 const theme=$('#theme');theme.value=localStorage.getItem('familyPortalTheme')||'sky';document.body.dataset.theme=theme.value;theme.onchange=()=>{document.body.dataset.theme=theme.value;localStorage.setItem('familyPortalTheme',theme.value)};

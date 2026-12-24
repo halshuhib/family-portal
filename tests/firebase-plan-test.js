@@ -98,7 +98,7 @@ const app=fs.readFileSync(path.join(__dirname,'..','assets','app.js'),'utf8');
 const index=fs.readFileSync(path.join(__dirname,'..','index.html'),'utf8');
 ok(index.includes('firebase-auth-compat.js')&&index.includes('assets/cloud.js'),'واجهة الدخول السحابي محملة');
 ok(app.includes('renderMigration')&&app.includes('queueCloudSync'),'الترحيل والمزامنة مربوطان بالتطبيق');
-ok(app.includes('waiting-approval'),'إنشاء العائلة مقيد بتسجيل مدير النظام');
+ok(!app.includes('waiting-approval')&&rules.includes('allow create: if isSystemOwner()'),'إنشاء العائلة مقيد بالاعتماد في قواعد الخادم دون شاشة انتظار في العميل');
 ok(!/@gmail\.com/.test(cloud) && !/@gmail\.com/.test(rules), 'لا بريد شخصي في الكود العام أو القواعد');
 
 console.log('family-portal firebase plan tests: ' + n + '/' + n + ' passed');

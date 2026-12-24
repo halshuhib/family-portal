@@ -105,7 +105,7 @@ const FamilyCloud = (() => {
     // حسين 2026-12-24 على v0.12.9). أي فشل يُرفع صريحًا أو يُعالج بـREST.
     return ref.get({ source: 'server' });
   }
-  // قراءة بوابة الاعتماد عبر REST مباشرة برمز دخول المستخدم نفسه: اتصال
+  // قراءة ربط العائلة عبر REST مباشرة برمز دخول المستخدم نفسه: اتصال
   // HTTPS بسيط لا يعتمد على قناة Firestore الحية (WebChannel) التي قد
   // تتعطل داخل متصفحات التطبيقات المدمجة كواتساب على الجوال، فكان فحص
   // الاعتماد يفشل أو يقرأ ذاكرة فارغة رغم صحة المشروع والقواعد والمستند.
@@ -136,8 +136,9 @@ const FamilyCloud = (() => {
     for (const [k, v] of Object.entries(body.fields || {})) data[k] = restFieldValue(v);
     return { exists: true, data };
   }
-  // بوابتا الدخول (الاعتماد وربط العائلة): REST أولًا عند طلب الخادم،
-  // فإن تعذر فقراءة SDK من الخادم، ولا ذاكرة متصفح في أي حال.
+  // ربط العائلة فقط: REST أولًا عند طلب الخادم، فإن تعذر فقراءة SDK من
+  // الخادم، ولا ذاكرة متصفح في أي حال. الاعتماد لا يُقرأ من العميل أصلًا؛
+  // قواعد الخادم تتحقق منه لحظة إنشاء العائلة (v0.12.11).
   async function gateDoc(collection, uid, forceServer) {
     if (!forceServer) {
       const snap = await getDoc(db().collection(collection).doc(uid), false);
@@ -152,19 +153,6 @@ const FamilyCloud = (() => {
   async function familyIdFor(uid, forceServer) {
     const doc = await gateDoc('userFamilies', uid, forceServer);
     return doc.exists ? doc.data.familyId : null;
-  }
-  async function isSystemOwner(uid, forceServer) {
-    const doc = await gateDoc('systemOwners', uid, forceServer);
-    return doc.exists;
-  }
-  // مستمع حي لمستند الاعتماد: الخادم يدفع ظهوره فور إنشائه أو نشر القواعد،
-  // فلا تعتمد الشاشة على نتيجة قراءة سلبية قديمة في ذاكرة المتصفح ولا على
-  // ضغط الزر. لقطات الذاكرة تُتجاهل حتى لا تعيد حالة انتظار قديمة.
-  function watchSystemOwner(uid, onChange, onError) {
-    return db().collection('systemOwners').doc(uid).onSnapshot(
-      { includeMetadataChanges: true },
-      snap => { if (!snap.metadata.fromCache) onChange(snap.exists); },
-      err => onError && onError(err));
   }
   async function memberDoc(familyId, uid) {
     const snap = await db().collection('families').doc(familyId)
@@ -203,8 +191,16 @@ const FamilyCloud = (() => {
     await writeLoginIndex(familyId, member);
   }
   async function ensureOwnerFamily(user, profile) {
-    const existing = await familyIdFor(user.uid);
-    if (existing) return existing;
+    const existing = await familyIdFor(user.uid, true).catch(() => null);
+    if (existing) {
+      // ربط موجود بلا عضوية (إعداد انقطع في المنتصف): أكمل إنشاء عضوية
+      // رب الأسرة بدل إرجاع عائلة لا يستطيع دخولها.
+      const member = await memberDoc(existing, user.uid).catch(() => null);
+      if (member) return existing;
+      await createMemberDocs(existing,
+        { ...profile, id: user.uid, email: user.email, role: 'owner', mustChangePassword: false });
+      return existing;
+    }
     const familyId = 'family-' + user.uid;
     const famRef = db().collection('families').doc(familyId);
     const snap = await famRef.get().catch(() => null);
@@ -391,7 +387,7 @@ const FamilyCloud = (() => {
 
   return { CONFIG, isConfigured, onAuth, currentUser, signIn, signUpOwner, signOut,
     createMemberAccount, reauth, updatePassword, verifyBeforeUpdateEmail, sendPasswordReset,
-    familyIdFor, isSystemOwner, watchSystemOwner, restGetDoc, memberDoc, createMemberDocs, ensureOwnerFamily,
+    familyIdFor, restGetDoc, memberDoc, createMemberDocs, ensureOwnerFamily,
     writeLoginIndex, uploadMigration, subscribeFamily, syncDiff, sha256Hex, clean };
 })();
 if (typeof module !== 'undefined') module.exports = FamilyCloud;

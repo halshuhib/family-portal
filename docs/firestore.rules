@@ -73,7 +73,9 @@ service cloud.firestore {
     match /families/{familyId} {
       allow get: if isMember(familyId) || isSystemOwner();
       allow list: if isSystemOwner();
-      allow create: if signedIn() && request.resource.data.ownerId == request.auth.uid;
+      // إنشاء العائلة للحساب المعتمد وحده: الاعتماد يُفحص هنا في الخادم
+      // لحظة الإنشاء، فلا يحتاج العميل شاشة انتظار ولا قراءة systemOwners.
+      allow create: if isSystemOwner() && request.resource.data.ownerId == request.auth.uid;
       allow update: if isOwner(familyId) || isSystemOwner();
       allow delete: if false;
 

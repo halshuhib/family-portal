@@ -67,7 +67,7 @@ assert.equal(C.salaryTotals(null,'2026-12'),null);
 assert.equal(C.salaryTotals({basic:null,transportAllowance:null,allowances:null,natureAllowance:null,extras:{}},'2026-12').netSalary,null);
 assert.equal(C.salaryTotals({basic:null,transportAllowance:null,allowances:null,natureAllowance:null,extras:{}},'2026-12').grossSalary,null);
 // v0.4.0: child requests, budget, age-banded tasks, monthly points
-assert.equal(C.emptyState().version,'0.12.10');
+assert.equal(C.emptyState().version,'0.12.11');
 assert.equal(C.ageBand('2021-06-01','2026-12-23').id,'under6');
 assert.equal(C.ageBand('2018-06-01','2026-12-23').id,'6to9');
 assert.equal(C.ageBand('2014-06-01','2026-12-23').id,'10to12');
@@ -345,32 +345,28 @@ assert.ok(appSrc.includes('أول مرة هنا — إنشاء حساب رب ا�
 assert.ok(appSrc.includes('لا تستخدم نموذج الدخول')); // 3 guide: no cloud account yet = login form rejects
 assert.ok(appSrc.includes("'current-password'")); // 4 login fields autocomplete current, not new
 assert.ok(appSrc.includes('email-already-in-use')); // 5 signup of existing account routes back to login
-// --- v0.12.10: refresh/home buttons visibly work after approval ---
+// --- v0.12.11: rebuilt entry gate, setup opens directly, no false waiting ---
 const cloudSrc=require('fs').readFileSync(__dirname+'/../assets/cloud.js','utf8');
-assert.ok(appSrc.includes('refreshCloudStatus')); // 1 refresh has explicit handler
-assert.ok(appSrc.includes('جارٍ التحقق من الاعتماد')); // 2 busy indicator on refresh
-assert.ok(appSrc.includes('لم يظهر الاعتماد بعد')); // 3 explicit result if still waiting
-assert.ok(appSrc.includes('تم الاعتماد')); // 4 explicit result when approved
-assert.ok(cloudSrc.includes("source: 'server'")); // 5 forced server read, not browser cache
-assert.ok(appSrc.includes('أنت مسجل دخولك أصلًا')); // 6 no password again after approval
-assert.ok(appSrc.includes('waitingPoll')); // 7 auto recheck while waiting
-assert.ok(appSrc.includes('أنت في الصفحة الرئيسية')); // 8 home button visible effect
-// --- v0.12.10: approval must appear despite cache/read errors ---
-assert.ok(!cloudSrc.includes('catch { return false; }')); // 1 approval read error not swallowed as not-approved
-assert.ok(cloudSrc.includes('watchSystemOwner')); // 2 live approval listener
-assert.ok(cloudSrc.includes('snap.metadata.fromCache')); // 3 stale cache snapshots ignored
-assert.ok(appSrc.includes('Promise.allSettled')); // 4 family-link error cannot block approval check
-assert.ok(appSrc.includes('handleGeneration')); // 5 stale async result cannot overwrite newer state
-assert.ok(appSrc.includes('startApprovalWatch')); // 6 waiting screen watches approval live
-assert.ok(appSrc.includes("cloudStatus='error';cloudErrorDetail=cloudErrorText(err)")); // 7 explicit error, not false waiting
-assert.ok(appSrc.includes('handleCloudUser(user,true)')); // 8 boot/refresh reads from server
-// --- v0.12.10: approval gate reads via REST, never empty cache ---
-assert.ok(cloudSrc.includes('restGetDoc')); // 1 REST gate read exists
-assert.ok(cloudSrc.includes('firestore.googleapis.com/v1/projects/')); // 2 REST targets configured project
-assert.ok(cloudSrc.includes("gateDoc('systemOwners'")); // 3 approval via gateDoc
-assert.ok(cloudSrc.includes("gateDoc('userFamilies'")); // 4 family link via gateDoc
-assert.ok(!cloudSrc.includes("includes('unavailable')) return ref.get()")); // 5 no cache fallback on unavailable
-assert.ok(cloudSrc.includes('getIdToken')); // 6 REST uses signed-in user token, rules still govern
-assert.ok(appSrc.includes('متصفح واتساب المدمج')); // 7 explicit in-app browser guidance on unavailable
-assert.equal(C.emptyState().version,'0.12.10'); // 8 version bumped
-console.log('family-portal core tests: 300/300 passed');
+const rulesSrc=require('fs').readFileSync(__dirname+'/../docs/firestore.rules','utf8');
+assert.ok(!appSrc.includes('waiting-approval')); // 1 no waiting-approval state at all
+assert.ok(!appSrc.includes('بانتظار اعتماد حساب رب الأسرة')); // 2 no waiting screen text
+assert.ok(!appSrc.includes('لم يظهر الاعتماد بعد')); // 3 no false-waiting message
+assert.ok(!cloudSrc.includes('watchSystemOwner')); // 4 no client approval listener
+assert.ok(!cloudSrc.includes('isSystemOwner')); // 5 approval never read from client
+assert.ok(!appSrc.includes('FamilyCloud.isSystemOwner')); // 6 app never pre-checks approval
+assert.ok(appSrc.includes("cloudStatus='owner-setup'")); // 7 signed-in without family opens setup directly
+assert.ok(appSrc.includes('دون شاشة انتظار')); // 8 setup screen says so explicitly
+assert.ok(appSrc.includes('يتحقق خادم Firebase من اعتماد حسابك لحظة الإنشاء')); // 9 server checks approval at creation
+assert.ok(rulesSrc.includes('allow create: if isSystemOwner() && request.resource.data.ownerId == request.auth.uid;')); // 10 rules enforce approval server-side
+assert.ok(appSrc.includes('refreshCloudStatus')); // 11 recheck button has explicit handler
+assert.ok(appSrc.includes('جارٍ التحقق من حسابك')); // 12 busy indicator on recheck
+assert.ok(appSrc.includes('أنت داخل بحسابك')); // 13 explicit result: inside, complete setup
+assert.ok(cloudSrc.includes('restGetDoc')); // 14 family-link read via REST still exists
+assert.ok(cloudSrc.includes("gateDoc('userFamilies'")); // 15 family link via gateDoc
+assert.ok(!cloudSrc.includes("gateDoc('systemOwners'")); // 16 approval doc not read by client
+assert.ok(cloudSrc.includes('getIdToken')); // 17 REST uses signed-in user token, rules govern
+assert.ok(appSrc.includes('متصفح واتساب المدمج')); // 18 explicit in-app browser guidance
+assert.ok(appSrc.includes('handleGeneration')); // 19 stale async result cannot overwrite newer
+assert.ok(cloudSrc.includes('ربط موجود بلا عضوية')); // 20 interrupted setup repaired, not stuck
+assert.equal(C.emptyState().version,'0.12.11'); // 21 version bumped
+console.log('family-portal core tests: 297/297 passed');

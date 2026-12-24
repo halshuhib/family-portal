@@ -1,7 +1,7 @@
 'use strict';
 const $=s=>document.querySelector(s), KEY='familyPortalV1', SESS='familyPortalSession';
 let state=load(), view='today', mailBox='inbox', pointsMonth='', lastTaskWhatsApp=null;
-function load(){try{const st=Object.assign(FamilyCore.emptyState(),JSON.parse(localStorage.getItem(KEY)||'{}'));st.messages=st.messages||[];st.salary=st.salary||null;st.requests=st.requests||[];st.expenses=st.expenses||[];st.budget=st.budget||{monthly:null,months:{}};st.wifeAllowance=st.wifeAllowance||{amount:null,period:'monthly'};st.wifeAllowanceMovements=st.wifeAllowanceMovements||[];st.wifeSupportRequests=st.wifeSupportRequests||[];st.reward=st.reward||{description:'',targetPoints:null};st.version='0.12.3';return st}catch{return FamilyCore.emptyState()}}
+function load(){try{const st=Object.assign(FamilyCore.emptyState(),JSON.parse(localStorage.getItem(KEY)||'{}'));st.messages=st.messages||[];st.salary=st.salary||null;st.requests=st.requests||[];st.expenses=st.expenses||[];st.budget=st.budget||{monthly:null,months:{}};st.wifeAllowance=st.wifeAllowance||{amount:null,period:'monthly'};st.wifeAllowanceMovements=st.wifeAllowanceMovements||[];st.wifeSupportRequests=st.wifeSupportRequests||[];st.reward=st.reward||{description:'',targetPoints:null};st.version='0.12.4';return st}catch{return FamilyCore.emptyState()}}
 function save(){localStorage.setItem(KEY,JSON.stringify(state));if(typeof queueCloudSync==='function')queueCloudSync()}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function uid(){return crypto.randomUUID?crypto.randomUUID():Date.now()+'-'+Math.random()}
@@ -11,7 +11,7 @@ function notice(t){const n=$('#notice');n.textContent=t;n.classList.remove('hidd
 function confirmBox(title,text){return new Promise(res=>{const m=$('#modal');$('#modalTitle').textContent=title;$('#modalText').textContent=text;m.classList.remove('hidden');$('#modalYes').onclick=()=>{m.classList.add('hidden');res(true)};$('#modalNo').onclick=()=>{m.classList.add('hidden');res(false)}})}
 function audit(action){state.audit.push({id:uid(),by:me()?.id||'setup',action,at:new Date().toISOString()})}
 
-// --- Firebase cloud sync (v0.12.3) ---
+// --- Firebase cloud sync (v0.12.4) ---
 let useLocal=false;
 let cloudUser=null,cloudFamilyId=null,cloudMe=null,cloudBootDone=false,cloudReady=false,cloudStatus='',cloudUnsub=null,lastSynced=null,syncQueue=Promise.resolve(),remoteParts={},remoteSingles={},remotePrivate={},pendingRemote=false,lastMigrationMessages=[];
 function cloudMode(){return typeof FamilyCloud!=='undefined'&&FamilyCloud.isConfigured()}
@@ -23,7 +23,7 @@ function queueCloudSync(){
   .catch(err=>{console.error(err);notice('حُفظ التغيير على هذا الجهاز وتعذرت مزامنته الآن. تحقق من الاتصال وسيُعاد عند الحفظ التالي.');lastSynced=prev;});
 }
 function assembleRemote(){
- const next=FamilyCore.emptyState();next.version='0.12.3';
+ const next=FamilyCore.emptyState();next.version='0.12.4';
  const merge=key=>{const map=new Map();for(const [k,docs] of Object.entries(remoteParts)){if(k.startsWith(key+':'))for(const d of docs)map.set(d.id,d)}return[...map.values()]};
  next.members=merge('members').map(m=>({...m,birthDate:(remotePrivate[m.id]||{}).birthDate||'',pass:''}));
  for(const col of ['tasks','shopping','events','messages','requests','expenses','wifeAllowanceMovements','wifeSupportRequests','audit'])next[col]=merge(col);
@@ -547,6 +547,7 @@ function renderSettings(m){if(m.role!=='owner')return;const s=state.settings;
   }
   const temp=$('#rPass').value;if(temp.length<8)return notice('كلمة المرور المؤقتة قصيرة. اجعلها 8 أحرف أو أكثر.');if(!await confirmBox('إعادة تعيين كلمة مرور','ستتوقف كلمة مرور '+displayName(u)+' الحالية فورًا وتلزمه المؤقتة الجديدة عند الدخول. هل تؤكد؟'))return;u.pass=await hash(temp);u.mustChangePassword=true;audit('إعادة تعيين كلمة مرور فرد');save();lastWhatsAppMessage=FamilyCore.whatsappMessage(u,temp,location.href,state.members);notice('أُعيد تعيين كلمة مرور '+displayName(u)+'. انسخ رسالة واتساب وأرسلها له.');render()};
  $('#perms').onsubmit=async e=>{e.preventDefault();if(!await confirmBox('تعديل الصلاحيات','ستتغير صلاحيات زوجتك وأبنائك فورًا. هل تؤكد؟'))return;s.wifePartner=$('#wifePartner').checked;s.childCanAddShopping=$('#childShopping').checked;s.childSeesFamilyEvents=$('#childEvents').checked;audit('تعديل الصلاحيات');save();notice('حُفظت الصلاحيات.');render()}}
+const homeBtn=$('#homeBtn');if(homeBtn)homeBtn.onclick=()=>{view='today';if(location.hash)history.replaceState(null,'',location.pathname+location.search);render();window.scrollTo({top:0,behavior:'smooth'})};
 const theme=$('#theme');theme.value=localStorage.getItem('familyPortalTheme')||'sky';document.body.dataset.theme=theme.value;theme.onchange=()=>{document.body.dataset.theme=theme.value;localStorage.setItem('familyPortalTheme',theme.value)};
 render();
 if(cloudMode())FamilyCloud.onAuth(user=>handleCloudUser(user));

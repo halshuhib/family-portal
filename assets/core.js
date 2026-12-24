@@ -2,7 +2,7 @@
 const FamilyCore=(()=>{
  const ROLES={owner:'مدير العائلة',wife:'الزوجة — شريكة إدارة البيت',son:'الابن',daughter:'الابنة'};
  const DEFAULT_SETTINGS={wifePartner:true,wifeSections:{tasks:true,shopping:true,events:true},childCanAddShopping:true,childCanAddTask:true,childSeesFamilyEvents:true};
- function emptyState(){return{version:'0.11.0',members:[],salary:null,tasks:[],shopping:[],events:[],messages:[],requests:[],expenses:[],budget:{monthly:null,months:{}},wifeAllowance:{amount:null,period:'monthly'},wifeAllowanceMovements:[],wifeSupportRequests:[],reward:{description:'',targetPoints:null},settings:structuredClone(DEFAULT_SETTINGS),audit:[]};}
+ function emptyState(){return{version:'0.12.0',members:[],salary:null,tasks:[],shopping:[],events:[],messages:[],requests:[],expenses:[],budget:{monthly:null,months:{}},wifeAllowance:{amount:null,period:'monthly'},wifeAllowanceMovements:[],wifeSupportRequests:[],reward:{description:'',targetPoints:null},settings:structuredClone(DEFAULT_SETTINGS),audit:[]};}
  function isParent(m){return m&&(m.role==='owner'||m.role==='wife');}
  function can(m,action,settings=DEFAULT_SETTINGS){
   if(!m)return false; if(m.role==='owner')return true;
@@ -70,7 +70,7 @@ const FamilyCore=(()=>{
   const hasNet=grossSalary!==null||retirementDeduction!==null||deductions!==null||additions!==null||lumpSum!==null||extraTotal!==null;
   const netSalary=hasNet?round2((grossSalary||0)-(retirementDeduction||0)-(deductions||0)+(additions||0)+(lumpSum||0)+(extraTotal||0)):null;
   return{basic,transportAllowance:transport,natureAllowance:nature,allowances,grossSalary,retirementDeduction,retirementIsAuto:manualRetirement===null&&basic!==null,deductions,annualIncrement,additions,lumpSum,overtime,rewards,gifts,extraTotal,netSalary,baseTotal:grossSalary,grandTotal:netSalary};}
- // --- Header date: Hijri (Umm al-Qura) + Gregorian, no duplication (v0.11.0) ---
+ // --- Header date: Hijri (Umm al-Qura) + Gregorian, no duplication (v0.12.0) ---
  // Bare 'ar-SA' defaults to the Islamic calendar in iPhone Safari, which made
  // both halves Hijri. Pin each calendar explicitly: islamic-umalqura for the
  // Hijri half and gregory for the Gregorian half, whatever the device default.
@@ -179,6 +179,77 @@ const FamilyCore=(()=>{
   return{subject:'مهمة جديدة: '+String(task.title||'').trim(),body:lines.join('\n')};}
  function activeAssignedTasks(tasks,member){return (tasks||[]).filter(t=>!!member&&t.assigneeId===member.id&&!t.archived&&(t.status==='new'||t.status==='returned'));}
  function taskDueAlerts(tasks,member,todayStr){const t=parseDate(todayStr);if(!t||!member)return[];return activeAssignedTasks(tasks,member).map(task=>{const d=parseDate(task.dueDate);if(!d)return null;const daysUntil=Math.round((d-t)/86400000);if(daysUntil>1)return null;const kind=daysUntil<0?'overdue':daysUntil===0?'today':'tomorrow';const label=daysUntil<0?'متأخرة منذ '+Math.abs(daysUntil)+(Math.abs(daysUntil)===1?' يوم':' أيام'):daysUntil===0?'موعدها اليوم':'موعدها غدًا — تنبيه قبل الموعد';return{...task,daysUntil,kind,label};}).filter(Boolean).sort((a,b)=>a.daysUntil-b.daysUntil||String(a.title).localeCompare(String(b.title)));}
- return{ROLES,DEFAULT_SETTINGS,AGE_BANDS,emptyState,isParent,isChild,can,visibleTask,visibleEvent,duplicateShopping,todayItems,normalizePhone,normalizeEmail,validPhone,validEmail,findByLogin,duplicateMember,normalizeName,ownerMember,isChildRole,childFirstName,displayName,memberNameForRole,validateMemberName,canOwnerCorrectMember,validateMemberCorrection,applyMemberCorrection,validateContactUpdate,applyContactUpdate,canUpdateOwnContact,canOwnerUpdateContact,validNewPassword,whatsappMessage,canMail,mailRecipients,visibleMail,unreadMail,validBirthDate,ageFromBirthDate,formatAge,canSeeBirthDate,upcomingBirthdays,canSeeSalary,salaryDateForMonth,nextSalaryDate,salaryCountdown,salaryTotals,ageBand,canAssignTask,canClaimTask,canApproveTask,monthKeyOf,taskPointsInMonth,approvedTasksInMonth,pointsMonths,rewardAchieved,validRequest,visibleRequest,canDecideRequest,canPurchaseRequest,budgetForMonth,budgetSummary,fundingSourceForApprover,requestFundingSource,expenseFundingSource,fundingSourceLabel,canSetWifeAllowance,validWifeAllowance,allowancePeriod,wifeAllowanceSummary,WIFE_MOVEMENT_LABELS,validMoneyAmount,canRecordWifeSpend,canRequestWifeSupport,canDecideWifeSupport,canTopUpWifeAllowance,validWifeSupportRequest,wifeSupportSummary,canReturnWifeSupport,validWifeSupportReturn,validWifeSpend,wifeAllowanceLedger,whatsappPhone,taskWhatsappMessage,whatsappLink,taskAssignmentMail,activeAssignedTasks,taskDueAlerts,headerDateLine};
+ // --- Cloud migration planner: local state -> Firestore docs (study, not published) ---
+ // Pure planning only: given the local state and a map from each local member id
+ // to that member's Firebase Auth uid, produce the exact documents to write.
+ // Password hashes never leave the device (Auth owns passwords); birth dates go
+ // to members/{uid}/private/profile; every member reference is remapped to the
+ // Auth uid. Item document ids keep their local ids, so re-running the upload
+ // overwrites the same documents instead of duplicating them (idempotent).
+ const MEMBER_REF_FIELDS=['assigneeId','createdBy','decidedBy','purchasedBy','recordedBy','approvedBy','requestedBy','ownerId','fromId','by'];
+ const MEMBER_REF_LIST_FIELDS=['toIds','toParentIds','readBy','archivedBy'];
+ function remapMemberRefs(item,idMap,warnings,collection){
+  const out={...item};
+  for(const f of MEMBER_REF_FIELDS){
+   if(out[f]!==undefined&&out[f]!==null&&out[f]!==''){
+    if(idMap[out[f]])out[f]=idMap[out[f]];
+    else warnings.push(collection+': مرجع عضو غير معروف في '+f+' ('+out[f]+')');
+   }
+  }
+  for(const f of MEMBER_REF_LIST_FIELDS){
+   if(Array.isArray(out[f]))out[f]=out[f].map(x=>{
+    if(idMap[x])return idMap[x];
+    warnings.push(collection+': مرجع عضو غير معروف في '+f+' ('+x+')');return x;
+   });
+  }
+  return out;
+ }
+ function buildCloudMigration(state,idMap,familyId){
+  const errors=[],warnings=[],docs=[];
+  const members=(state&&state.members)||[];
+  const owners=members.filter(m=>m.role==='owner');
+  if(!familyId)errors.push('لا معرّف عائلة سحابية بعد.');
+  if(owners.length!==1)errors.push('يلزم رب أسرة واحد بالضبط، والموجود '+owners.length+'.');
+  for(const m of members){
+   if(!idMap||!idMap[m.id])errors.push('لا حساب سحابي بعد للعضو: '+(m.name||m.id));
+   if(!validPhone(m.phone))errors.push('جوال غير صحيح للعضو: '+(m.name||m.id));
+   if(!validEmail(m.email))errors.push('بريد غير صحيح للعضو: '+(m.name||m.id));
+   if(duplicateMember(members,m.phone,m.email,m.id))errors.push('جوال أو بريد مكرر للعضو: '+(m.name||m.id));
+  }
+  if(errors.length)return{ok:false,errors,warnings,docs:[],counts:{}};
+  const base='families/'+familyId;
+  docs.push({path:base,data:{ownerId:idMap[owners[0].id],schemaVersion:1,migratedFromLocal:true}});
+  for(const m of members){
+   const uid=idMap[m.id];
+   const data={name:m.name||'',phone:normalizePhone(m.phone),email:normalizeEmail(m.email),role:m.role,mustChangePassword:!!m.mustChangePassword};
+   if(m.firstName)data.firstName=m.firstName;
+   docs.push({path:base+'/members/'+uid,data});
+   docs.push({path:base+'/members/'+uid+'/private/profile',data:{birthDate:m.birthDate||''}});
+   docs.push({path:'userFamilies/'+uid,data:{familyId,role:m.role}});
+  }
+  const collections=['tasks','shopping','events','messages','requests','expenses','wifeAllowanceMovements','wifeSupportRequests','audit'];
+  for(const col of collections){
+   for(const item of (state[col]||[])){
+    if(!item||!item.id){warnings.push(col+': عنصر بلا معرّف تُرك دون ترحيل.');continue;}
+    docs.push({path:base+'/'+col+'/'+item.id,data:{...remapMemberRefs(item,idMap,warnings,col),migratedFromLocal:true}});
+   }
+  }
+  if(state.salary)docs.push({path:base+'/salary/current',data:{...state.salary}});
+  if(state.budget)docs.push({path:base+'/budget/current',data:{...state.budget}});
+  if(state.wifeAllowance)docs.push({path:base+'/wifeAllowance/current',data:{...state.wifeAllowance}});
+  if(state.reward)docs.push({path:base+'/reward/current',data:{...state.reward}});
+  if(state.settings)docs.push({path:base+'/settings/current',data:JSON.parse(JSON.stringify(state.settings))});
+  const counts={};
+  for(const d of docs){const key=d.path.split('/').slice(0,3).join('/');counts[key]=(counts[key]||0)+1;}
+  // A document must never carry a local password hash to the cloud.
+  for(const d of docs){if(d.data&&'pass' in d.data)delete d.data.pass;}
+  return{ok:true,errors,warnings,docs,counts};
+ }
+ function localBackupJson(state){
+  // Full local backup for the head of family's own device only: it contains
+  // password hashes, so it is downloaded locally and never uploaded anywhere.
+  return JSON.stringify({exportedAt:new Date().toISOString(),app:'family-portal',state},null,2);
+ }
+ return{ROLES,DEFAULT_SETTINGS,AGE_BANDS,emptyState,buildCloudMigration,localBackupJson,isParent,isChild,can,visibleTask,visibleEvent,duplicateShopping,todayItems,normalizePhone,normalizeEmail,validPhone,validEmail,findByLogin,duplicateMember,normalizeName,ownerMember,isChildRole,childFirstName,displayName,memberNameForRole,validateMemberName,canOwnerCorrectMember,validateMemberCorrection,applyMemberCorrection,validateContactUpdate,applyContactUpdate,canUpdateOwnContact,canOwnerUpdateContact,validNewPassword,whatsappMessage,canMail,mailRecipients,visibleMail,unreadMail,validBirthDate,ageFromBirthDate,formatAge,canSeeBirthDate,upcomingBirthdays,canSeeSalary,salaryDateForMonth,nextSalaryDate,salaryCountdown,salaryTotals,ageBand,canAssignTask,canClaimTask,canApproveTask,monthKeyOf,taskPointsInMonth,approvedTasksInMonth,pointsMonths,rewardAchieved,validRequest,visibleRequest,canDecideRequest,canPurchaseRequest,budgetForMonth,budgetSummary,fundingSourceForApprover,requestFundingSource,expenseFundingSource,fundingSourceLabel,canSetWifeAllowance,validWifeAllowance,allowancePeriod,wifeAllowanceSummary,WIFE_MOVEMENT_LABELS,validMoneyAmount,canRecordWifeSpend,canRequestWifeSupport,canDecideWifeSupport,canTopUpWifeAllowance,validWifeSupportRequest,wifeSupportSummary,canReturnWifeSupport,validWifeSupportReturn,validWifeSpend,wifeAllowanceLedger,whatsappPhone,taskWhatsappMessage,whatsappLink,taskAssignmentMail,activeAssignedTasks,taskDueAlerts,headerDateLine};
 })();
 if(typeof module!=='undefined')module.exports=FamilyCore;

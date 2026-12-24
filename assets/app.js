@@ -1,8 +1,8 @@
 'use strict';
 const $=s=>document.querySelector(s), KEY='familyPortalV1', SESS='familyPortalSession';
 let state=load(), view='today', mailBox='inbox', pointsMonth='', lastTaskWhatsApp=null;
-function load(){try{const st=Object.assign(FamilyCore.emptyState(),JSON.parse(localStorage.getItem(KEY)||'{}'));st.messages=st.messages||[];st.salary=st.salary||null;st.requests=st.requests||[];st.expenses=st.expenses||[];st.budget=st.budget||{monthly:null,months:{}};st.wifeAllowance=st.wifeAllowance||{amount:null,period:'monthly'};st.wifeAllowanceMovements=st.wifeAllowanceMovements||[];st.wifeSupportRequests=st.wifeSupportRequests||[];st.reward=st.reward||{description:'',targetPoints:null};st.version='0.11.0';return st}catch{return FamilyCore.emptyState()}}
-function save(){localStorage.setItem(KEY,JSON.stringify(state))}
+function load(){try{const st=Object.assign(FamilyCore.emptyState(),JSON.parse(localStorage.getItem(KEY)||'{}'));st.messages=st.messages||[];st.salary=st.salary||null;st.requests=st.requests||[];st.expenses=st.expenses||[];st.budget=st.budget||{monthly:null,months:{}};st.wifeAllowance=st.wifeAllowance||{amount:null,period:'monthly'};st.wifeAllowanceMovements=st.wifeAllowanceMovements||[];st.wifeSupportRequests=st.wifeSupportRequests||[];st.reward=st.reward||{description:'',targetPoints:null};st.version='0.12.0';return st}catch{return FamilyCore.emptyState()}}
+function save(){localStorage.setItem(KEY,JSON.stringify(state));if(typeof queueCloudSync==='function')queueCloudSync()}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function uid(){return crypto.randomUUID?crypto.randomUUID():Date.now()+'-'+Math.random()}
 async function hash(p){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(p));return[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}
@@ -10,6 +10,197 @@ function me(){return state.members.find(m=>m.id===sessionStorage.getItem(SESS))|
 function notice(t){const n=$('#notice');n.textContent=t;n.classList.remove('hidden');setTimeout(()=>n.classList.add('hidden'),4500)}
 function confirmBox(title,text){return new Promise(res=>{const m=$('#modal');$('#modalTitle').textContent=title;$('#modalText').textContent=text;m.classList.remove('hidden');$('#modalYes').onclick=()=>{m.classList.add('hidden');res(true)};$('#modalNo').onclick=()=>{m.classList.add('hidden');res(false)}})}
 function audit(action){state.audit.push({id:uid(),by:me()?.id||'setup',action,at:new Date().toISOString()})}
+
+// --- Firebase cloud sync (v0.12.0) ---
+let cloudUser=null,cloudFamilyId=null,cloudMe=null,cloudBootDone=false,cloudReady=false,cloudStatus='',cloudUnsub=null,lastSynced=null,syncQueue=Promise.resolve(),remoteParts={},remoteSingles={},remotePrivate={},pendingRemote=false,lastMigrationMessages=[];
+function cloudMode(){return typeof FamilyCloud!=='undefined'&&FamilyCloud.isConfigured()}
+function cloneState(x){return JSON.parse(JSON.stringify(x))}
+function queueCloudSync(){
+ if(!cloudMode()||!cloudFamilyId||!cloudMe||!lastSynced)return;
+ const prev=lastSynced,next=cloneState(state);lastSynced=cloneState(state);
+ syncQueue=syncQueue.then(()=>FamilyCloud.syncDiff(prev,next,cloudFamilyId,cloudMe))
+  .catch(err=>{console.error(err);notice('حُفظ التغيير على هذا الجهاز وتعذرت مزامنته الآن. تحقق من الاتصال وسيُعاد عند الحفظ التالي.');lastSynced=prev;});
+}
+function assembleRemote(){
+ const next=FamilyCore.emptyState();next.version='0.12.0';
+ const merge=key=>{const map=new Map();for(const [k,docs] of Object.entries(remoteParts)){if(k.startsWith(key+':'))for(const d of docs)map.set(d.id,d)}return[...map.values()]};
+ next.members=merge('members').map(m=>({...m,birthDate:(remotePrivate[m.id]||{}).birthDate||'',pass:''}));
+ for(const col of ['tasks','shopping','events','messages','requests','expenses','wifeAllowanceMovements','wifeSupportRequests','audit'])next[col]=merge(col);
+ if(remoteSingles.salary!==undefined)next.salary=remoteSingles.salary;
+ if(remoteSingles.budget)next.budget=remoteSingles.budget;
+ if(remoteSingles.wifeAllowance)next.wifeAllowance=remoteSingles.wifeAllowance;
+ if(remoteSingles.reward)next.reward=remoteSingles.reward;
+ if(remoteSingles.settings)next.settings=remoteSingles.settings;
+ return next;
+}
+function applyRemote(){
+ if(!cloudMe||!cloudReady)return;
+ const next=assembleRemote();
+ if(!next.members.some(m=>m.id===cloudMe.id))return;
+ cloudMe=next.members.find(m=>m.id===cloudMe.id);
+ const strip=x=>{const c=cloneState(x);c.members.forEach(m=>delete m.pass);return JSON.stringify(c)};
+ if(strip(next)===strip(state)){lastSynced=cloneState(next);return}
+ const active=document.activeElement;
+ if(active&&['INPUT','TEXTAREA','SELECT'].includes(active.tagName)){pendingRemote=true;return}
+ state=next;lastSynced=cloneState(next);localStorage.setItem(KEY,JSON.stringify(state));
+ sessionStorage.setItem(SESS,cloudMe.id);render();
+}
+document.addEventListener('focusout',()=>setTimeout(()=>{if(pendingRemote){pendingRemote=false;applyRemote()}},300));
+function startCloudSubscription(){
+ if(cloudUnsub)cloudUnsub();
+ remoteParts={};remoteSingles={};remotePrivate={};cloudReady=false;
+ cloudUnsub=FamilyCloud.subscribeFamily(cloudFamilyId,cloudMe,(key,data,idx)=>{
+  if(key.startsWith('private:'))remotePrivate[key.slice(8)]=data;
+  else if(Array.isArray(data))remoteParts[key+':'+idx]=data;
+  else remoteSingles[key]=data;
+  applyRemote();
+ },(key,err)=>console.error('cloud subscribe',key,err),()=>{
+  cloudReady=true;
+  const next=assembleRemote();
+  if(next.members.some(m=>m.id===cloudMe.id)){
+   state=next;lastSynced=cloneState(next);localStorage.setItem(KEY,JSON.stringify(state));
+   sessionStorage.setItem(SESS,cloudMe.id);
+  }
+  render();
+ });
+}
+async function handleCloudUser(user){
+ cloudUser=user;cloudBootDone=true;
+ if(!user){cloudFamilyId=null;cloudMe=null;cloudStatus='';if(cloudUnsub)cloudUnsub();cloudUnsub=null;render();return}
+ try{
+  const familyId=await FamilyCloud.familyIdFor(user.uid);
+  if(familyId){
+   const member=await FamilyCloud.memberDoc(familyId,user.uid);
+   if(!member){cloudStatus='not-linked';render();return}
+   cloudFamilyId=familyId;cloudMe=member;cloudStatus='';startCloudSubscription();render();return;
+  }
+  cloudStatus=await FamilyCloud.isSystemOwner(user.uid)?'owner-setup':'waiting-approval';
+  render();
+ }catch(err){console.error(err);cloudStatus='error';render()}
+}
+function cloudErrorText(err){
+ const code=String(err&&err.code||err&&err.message||'');
+ if(code.includes('permission-denied'))return 'تعذر الوصول إلى بيانات العائلة. قد تكون قواعد العزل لم تُنشر بعد في Firebase أو حسابك غير مرتبط بالعائلة.';
+ if(code.includes('auth/invalid-credential')||code.includes('auth/wrong-password')||code.includes('auth/user-not-found'))return 'رقم الجوال أو البريد أو كلمة المرور غير صحيحة. تحقق وحاول مرة أخرى.';
+ if(code.includes('auth/email-already-in-use'))return 'هذا البريد مسجل أصلًا. سجّل الدخول به بدل إنشاء حساب جديد.';
+ if(code.includes('auth/weak-password'))return 'كلمة المرور قصيرة. اجعلها 8 أحرف أو أكثر.';
+ if(code.includes('phone-not-registered'))return 'رقم الجوال غير مسجل في بوابة العائلة. تحقق من الرقم أو ادخل بالبريد.';
+ if(code.includes('network'))return 'تعذر الاتصال بالإنترنت. تحقق من اتصالك وحاول مرة أخرى.';
+ return 'تعذر إتمام العملية الآن. تحقق من البيانات والاتصال وحاول مرة أخرى.';
+}
+function downloadLocalBackup(){
+ const blob=new Blob([FamilyCore.localBackupJson(state)],{type:'application/json'});
+ const a=document.createElement('a');a.href=URL.createObjectURL(blob);
+ a.download='family-portal-local-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+}
+function renderCloudLogin(app){
+ const localOwner=state.members.find(m=>m.role==='owner');
+ app.innerHTML=`<section class="card"><h2>تسجيل الدخول</h2>
+ <p>بوابة مغلقة لعائلتك فقط، وبياناتها متزامنة بين الكمبيوتر والجوال. الدخول برقم الجوال أو البريد وكلمة المرور، ولا يوجد تسجيل عام للأفراد.</p>
+ <form id="cloudLogin"><label>رقم الجوال أو البريد الإلكتروني<input id="identifier" required autocomplete="username" placeholder="05xxxxxxxx أو البريد"></label>${passField('pass','كلمة المرور')}<button class="primary">دخول</button></form>
+ <p class="muted">إن نسيت كلمة المرور اطلب من رب الأسرة إرسال رابط استعادة إلى بريدك.</p></section>
+ ${localOwner?`<section class="card"><h3>ترحيل بيانات هذا الجهاز</h3><p>وجدنا عائلة محلية على هذا الجهاز (${state.members.length} فرد). رحّلها مرة واحدة من الكمبيوتر الذي فيه البيانات، دون حذف النسخة المحلية.</p><button id="startMigration" class="primary">بدء ترحيل بيانات هذا الجهاز</button></section>`:''}
+ <section class="card"><h3>حساب رب الأسرة لأول مرة</h3><p class="muted">ينشئ رب الأسرة حسابه ببريده المعتمد، ثم يُسجَّل مديرًا للنظام من وحدة تحكم Firebase قبل إنشاء العائلة. أفراد العائلة لا يسجلون أنفسهم؛ ينشئ رب الأسرة حساباتهم.</p>
+ <form id="ownerSignup"><label>بريد رب الأسرة المعتمد<input id="ownerEmail" type="email" required autocomplete="email"></label>${passField('ownerPass','كلمة المرور')}<button class="primary">إنشاء حساب رب الأسرة</button></form></section>`;
+ bindEyes();
+ $('#cloudLogin').onsubmit=async e=>{e.preventDefault();try{await FamilyCloud.signIn($('#identifier').value,$('#pass').value)}catch(err){notice(cloudErrorText(err))}};
+ const mig=$('#startMigration');if(mig)mig.onclick=()=>{view='migrate';render()};
+ $('#ownerSignup').onsubmit=async e=>{e.preventDefault();if($('#ownerPass').value.length<8)return notice('كلمة المرور قصيرة. اجعلها 8 أحرف أو أكثر.');try{await FamilyCloud.signUpOwner($('#ownerEmail').value,$('#ownerPass').value)}catch(err){notice(cloudErrorText(err))}};
+}
+function renderCloudWaiting(app){
+ app.innerHTML=`<section class="card"><h2>${cloudStatus==='error'?'تعذر تحميل بوابة العائلة':'بانتظار اعتماد حساب رب الأسرة'}</h2>
+ <p>${cloudStatus==='error'?'تعذر الوصول إلى Firebase الآن. قد تكون قواعد العزل لم تُنشر بعد، أو الاتصال متعذرًا.':'حسابك أُنشئ، لكن إنشاء العائلة لا يفتح إلا بعد تسجيل هذا الحساب مديرًا للنظام في Firebase. أفراد العائلة يدخلون بالحسابات التي ينشئها رب الأسرة لهم.'}</p>
+ <p>البريد: <strong>${esc(cloudUser.email||'--')}</strong></p>
+ <p>معرّف الحساب لتسجيل مدير النظام: <strong dir="ltr">${esc(cloudUser.uid)}</strong></p>
+ <div class="row"><button id="cloudRefresh" class="primary">تحديث الحالة</button><button id="cloudLogout">تسجيل الخروج</button></div></section>`;
+ $('#cloudRefresh').onclick=()=>handleCloudUser(cloudUser);
+ $('#cloudLogout').onclick=async()=>{await FamilyCloud.signOut()};
+}
+function renderOwnerSetup(app){
+ const localOwner=state.members.find(m=>m.role==='owner');
+ if(localOwner&&view!=='profile-setup'){renderMigration(app);return}
+ app.innerHTML=`<section class="card"><h2>إعداد بوابة العائلة</h2>
+ <p>أنت مدير النظام ورب الأسرة. أدخل بياناتك مرة واحدة، ثم أنشئ حسابات زوجتك وأبنائك من إعدادات العائلة.</p>
+ <form id="ownerSetup"><label>اسمك الكامل (رب الأسرة)<input id="name" required autocomplete="name"></label>
+ <label>رقم الجوال<input id="phone" inputmode="tel" required autocomplete="tel" placeholder="05xxxxxxxx"></label>
+ <label>البريد الإلكتروني<input value="${esc(cloudUser.email||'')}" disabled></label>
+ <label>تاريخ ميلادك<input id="birthDate" type="date" max="${todayStr()}"></label>
+ <button class="primary">إنشاء بوابة عائلتي</button></form></section>`;
+ $('#ownerSetup').onsubmit=async e=>{e.preventDefault();
+  if(!FamilyCore.validPhone($('#phone').value))return notice('رقم الجوال غير صحيح. أدخل رقمًا سعوديًا يبدأ بـ05.');
+  if($('#birthDate').value&&!FamilyCore.validBirthDate($('#birthDate').value,todayStr()))return notice('تاريخ الميلاد غير صحيح.');
+  try{
+   const familyId=await FamilyCloud.ensureOwnerFamily(cloudUser,{name:FamilyCore.normalizeName($('#name').value),phone:$('#phone').value,birthDate:$('#birthDate').value||''});
+   cloudFamilyId=familyId;cloudMe=await FamilyCloud.memberDoc(familyId,cloudUser.uid);cloudStatus='';
+   startCloudSubscription();notice('أُنشئت بوابة عائلتك. أدخل أفراد عائلتك من إعدادات العائلة.');
+  }catch(err){notice(cloudErrorText(err))}
+ };
+}
+function renderMigration(app){
+ const localOwner=state.members.find(m=>m.role==='owner');
+ if(!localOwner){view='today';renderCloudLogin(app);return}
+ const others=state.members.filter(m=>m.role!=='owner');
+ app.innerHTML=`<section class="card"><h2>ترحيل بيانات هذا الجهاز إلى السحابة</h2>
+ <p>سيُرحَّل ${state.members.length} فرد وكل المهام والطلبات والمقاضي والمواعيد والرسائل والمصروفات ومصروف الزوجة والراتب، دون حذف البيانات المحلية من هذا الجهاز. كلمات المرور المحلية لا تنتقل؛ ضع كلمة مؤقتة جديدة لكل فرد وأرسلها له واتساب.</p>
+ <div class="row"><button id="downloadBackup">تنزيل نسخة احتياطية محلية أولًا</button></div>
+ <form id="migrationForm">
+ <label>بريد رب الأسرة المعتمد<input id="migEmail" type="email" required value="${esc(cloudUser?cloudUser.email:localOwner.email)}" ${cloudUser?'disabled':''}></label>
+ ${cloudUser?'':passField('migPass','كلمة مرور حساب رب الأسرة السحابي')}
+ ${others.map(m=>`<label>كلمة مرور مؤقتة لـ${esc(displayName(m))}<input id="migTemp-${esc(m.id)}" type="password" required autocomplete="new-password"></label>`).join('')}
+ <label><input id="migBackupDone" type="checkbox" required> نزّلت النسخة الاحتياطية المحلية واحتفظت بها على جهازي</label>
+ <button class="primary">ترحيل العائلة الآن</button></form>
+ <div id="migrationOut">${lastMigrationMessages.map(x=>`<h4>رسالة واتساب لـ${esc(x.name)}</h4><textarea rows="6" readonly>${esc(x.text)}</textarea>`).join('')}</div>
+ <p class="muted">إن لم يُسجَّل حسابك مديرًا للنظام بعد في Firebase سيتوقف الترحيل قبل كتابة بيانات العائلة ويعرض معرّف حسابك.</p></section>`;
+ bindEyes();
+ $('#downloadBackup').onclick=()=>{downloadLocalBackup();notice('نُزّلت النسخة الاحتياطية المحلية. احتفظ بها على جهازك ولا ترفعها لأي مكان.')};
+ $('#migrationForm').onsubmit=async e=>{
+  e.preventDefault();
+  for(const m of others){if($('#migTemp-'+m.id).value.length<8)return notice('كلمة المرور المؤقتة لـ'+displayName(m)+' قصيرة. اجعلها 8 أحرف أو أكثر.')}
+  if(!await confirmBox('ترحيل بوابة العائلة','ستُنشأ حسابات سحابية لأفراد العائلة وتُرفع بيانات هذا الجهاز إلى Firebase، وتبقى النسخة المحلية كما هي دون حذف. هل تؤكد الترحيل؟'))return;
+  try{
+   let user=cloudUser;
+   if(!user){
+    try{user=await FamilyCloud.signIn($('#migEmail').value,$('#migPass').value)}
+    catch(err){
+     if(String(err.code||'').includes('user-not-found')||String(err.code||'').includes('invalid-credential')){
+      try{user=await FamilyCloud.signUpOwner($('#migEmail').value,$('#migPass').value)}
+      catch(signupErr){notice(cloudErrorText(signupErr));return}
+     }else{notice(cloudErrorText(err));return}
+    }
+    cloudUser=user;
+   }
+   if(!await FamilyCloud.isSystemOwner(user.uid)){cloudStatus='waiting-approval';render();return}
+   const existingFamily=await FamilyCloud.familyIdFor(user.uid);
+   const familyId=existingFamily||('family-'+user.uid);
+   const mapKey='familyPortalMigrationMap';
+   const idMap=JSON.parse(localStorage.getItem(mapKey)||'{}');
+   idMap[localOwner.id]=user.uid;
+   for(const m of others){
+    if(idMap[m.id])continue;
+    try{idMap[m.id]=await FamilyCloud.createMemberAccount(m.email,$('#migTemp-'+m.id).value)}
+    catch(err){
+     localStorage.setItem(mapKey,JSON.stringify(idMap));
+     notice('تعذر إنشاء حساب '+displayName(m)+': '+cloudErrorText(err)+' إن كان حسابه موجودًا أصلًا يلزم ربطه من وحدة تحكم Firebase قبل إكمال الترحيل.');
+     return;
+    }
+    localStorage.setItem(mapKey,JSON.stringify(idMap));
+   }
+   const plan=FamilyCore.buildCloudMigration(state,idMap,familyId);
+   if(!plan.ok){notice('توقف الترحيل قبل أي كتابة: '+plan.errors.join('؛'));return}
+   localStorage.setItem('familyPortalLocalBackupBeforeCloud',localStorage.getItem(KEY)||'');
+   const result=await FamilyCloud.uploadMigration(plan);
+   for(const m of state.members){
+    await FamilyCloud.writeLoginIndex(familyId,{...m,id:idMap[m.id]});
+   }
+   lastMigrationMessages=others.map(m=>({name:displayName(m),text:FamilyCore.whatsappMessage(m,$('#migTemp-'+m.id).value,portalUrl(),state.members)}));
+   notice('رُحّلت العائلة وتُحقق من '+result.verified+' من '+result.written+' مستند. انسخ رسائل واتساب وأرسلها لأفراد عائلتك.');
+   cloudFamilyId=familyId;cloudMe=await FamilyCloud.memberDoc(familyId,user.uid);cloudStatus='';
+   startCloudSubscription();
+   setTimeout(()=>{const out=$('#migrationOut');if(out)out.innerHTML=lastMigrationMessages.map(x=>`<h4>رسالة واتساب لـ${esc(x.name)}</h4><textarea rows="6" readonly>${esc(x.text)}</textarea>`).join('')},1500);
+  }catch(err){console.error(err);notice(cloudErrorText(err))}
+ };
+}
+
 function displayName(member){return FamilyCore.displayName(member,state.members)}
 function memberName(id){const member=state.members.find(m=>m.id===id);return member?displayName(member):'--'}
 function todayStr(){return new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Riyadh'})}
@@ -18,18 +209,34 @@ function passField(id,label,required=true){return `<div class="pass-wrap"><label
 function bindEyes(){document.querySelectorAll('[data-eye]').forEach(b=>b.onclick=()=>{const i=document.getElementById(b.dataset.eye);i.type=i.type==='password'?'text':'password';b.textContent=i.type==='password'?'عين':'إخفاء'})}
 function render(){
  dateLine(); const m=me(), app=$('#app');
+ if(cloudMode()){
+  if(!cloudBootDone){app.innerHTML='<section class="card"><h2>بوابة عائلتنا</h2><p>جارٍ التحقق من تسجيل الدخول والمزامنة…</p></section>';return}
+  if(view==='migrate'&&!cloudFamilyId){renderMigration(app);return}
+  if(!cloudUser){renderCloudLogin(app);return}
+  if(cloudStatus==='waiting-approval'||cloudStatus==='not-linked'||cloudStatus==='error'){renderCloudWaiting(app);return}
+  if(cloudStatus==='owner-setup'){renderOwnerSetup(app);return}
+  if(cloudFamilyId&&!cloudReady){app.innerHTML='<section class="card"><h2>بوابة عائلتنا</h2><p>جارٍ مزامنة بيانات عائلتك…</p></section>';return}
+ }
  if(!state.members.some(x=>x.role==='owner')){app.innerHTML=`<section class="card"><h2>إعداد بوابة العائلة</h2><p>بوابة مغلقة لعائلتك فقط. أنشئ حسابك أولًا برقم جوالك وبريدك، ثم أدخل بيانات أفراد عائلتك بنفسك وضع لكل فرد كلمة مرور مؤقتة ترسلها له واتساب.</p><form id="setup"><label>اسمك الكامل (رب الأسرة)<input id="name" required autocomplete="name"></label><label>رقم الجوال<input id="phone" inputmode="tel" required autocomplete="tel" placeholder="05xxxxxxxx"></label><label>البريد الإلكتروني<input id="email" type="email" required autocomplete="email"></label><label>تاريخ ميلادك<input id="birthDate" type="date" max="${todayStr()}"></label>${passField('pass','كلمة المرور')}<button class="primary">إنشاء حسابي</button></form><p class="muted">البيانات محلية في هذا المتصفح حتى ربط Firebase واختبار حسابين. لا موقع ولا ملفات حساسة.</p></section>`;bindEyes();
   $('#setup').onsubmit=async e=>{e.preventDefault();if(!FamilyCore.validPhone($('#phone').value))return notice('رقم الجوال غير صحيح. أدخل رقمًا سعوديًا يبدأ بـ05.');if(!FamilyCore.validEmail($('#email').value))return notice('البريد الإلكتروني غير صحيح.');if($('#birthDate').value&&!FamilyCore.validBirthDate($('#birthDate').value,todayStr()))return notice('تاريخ الميلاد غير صحيح.');const member={id:uid(),name:FamilyCore.normalizeName($('#name').value),phone:FamilyCore.normalizePhone($('#phone').value),email:FamilyCore.normalizeEmail($('#email').value),pass:await hash($('#pass').value),role:'owner',birthDate:$('#birthDate').value||'',mustChangePassword:false};state.members.push(member);sessionStorage.setItem(SESS,member.id);audit('إنشاء حساب مدير العائلة');save();notice('تم إنشاء حسابك. أدخل أفراد عائلتك من إعدادات العائلة.');render()};return}
  if(!m){app.innerHTML=`<section class="card"><h2>تسجيل الدخول</h2><p>الدخول لأفراد العائلة الذين أنشأ مدير العائلة حساباتهم فقط، ولا يوجد تسجيل عام.</p><form id="login"><label>رقم الجوال أو البريد الإلكتروني<input id="identifier" required autocomplete="username" placeholder="05xxxxxxxx أو البريد"></label>${passField('pass','كلمة المرور')}<button class="primary">دخول</button></form><p class="muted">إن نسيت كلمة المرور اطلب من مدير العائلة إعادة تعيينها وإرسال المؤقتة واتساب.</p></section>`;bindEyes();
   $('#login').onsubmit=async e=>{e.preventDefault();const u=FamilyCore.findByLogin(state.members,$('#identifier').value);const hp=await hash($('#pass').value);if(!u||u.pass!==hp)return notice('رقم الجوال أو البريد أو كلمة المرور غير صحيحة. تحقق وحاول مرة أخرى.');sessionStorage.setItem(SESS,u.id);notice('مرحبًا '+displayName(u));render()};return}
  if(m.mustChangePassword){app.innerHTML=`<section class="card"><h2>غيّر كلمة المرور المؤقتة</h2><p>مرحبًا ${esc(displayName(m))}. كلمة المرور التي أرسلها مدير العائلة مؤقتة، ويجب تغييرها الآن إلى كلمة خاصة بك قبل دخول البوابة.</p><form id="changePass">${passField('currentPass','كلمة المرور المؤقتة الحالية')}${passField('newPass','كلمة المرور الجديدة')}${passField('newPass2','تأكيد كلمة المرور الجديدة')}<button class="primary">حفظ كلمة المرور الجديدة والدخول</button></form></section>`;bindEyes();
-  $('#changePass').onsubmit=async e=>{e.preventDefault();if(await hash($('#currentPass').value)!==m.pass)return notice('كلمة المرور المؤقتة الحالية غير صحيحة.');if($('#newPass').value.length<8)return notice('كلمة المرور الجديدة قصيرة. اجعلها 8 أحرف أو أكثر.');if($('#newPass').value!==$('#newPass2').value)return notice('تأكيد كلمة المرور لا يطابق الجديدة.');if($('#newPass').value===$('#currentPass').value)return notice('اختر كلمة مرور مختلفة عن المؤقتة.');m.pass=await hash($('#newPass').value);m.mustChangePassword=false;audit('تغيير كلمة المرور المؤقتة عند أول دخول');save();notice('تم تغيير كلمة المرور. مرحبًا بك في بوابة العائلة.');render()};return}
+  $('#changePass').onsubmit=async e=>{e.preventDefault();
+  if(cloudMode()&&cloudUser){
+   if($('#newPass').value.length<8)return notice('كلمة المرور الجديدة قصيرة. اجعلها 8 أحرف أو أكثر.');
+   if($('#newPass').value!==$('#newPass2').value)return notice('تأكيد كلمة المرور لا يطابق الجديدة.');
+   if($('#newPass').value===$('#currentPass').value)return notice('اختر كلمة مرور مختلفة عن المؤقتة.');
+   try{await FamilyCloud.updatePassword($('#currentPass').value,$('#newPass').value)}catch(err){return notice(cloudErrorText(err))}
+   m.mustChangePassword=false;audit('تغيير كلمة المرور المؤقتة عند أول دخول');save();notice('تم تغيير كلمة المرور. مرحبًا بك في بوابة العائلة.');render();return;
+  }
+  if(await hash($('#currentPass').value)!==m.pass)return notice('كلمة المرور المؤقتة الحالية غير صحيحة.');if($('#newPass').value.length<8)return notice('كلمة المرور الجديدة قصيرة. اجعلها 8 أحرف أو أكثر.');if($('#newPass').value!==$('#newPass2').value)return notice('تأكيد كلمة المرور لا يطابق الجديدة.');if($('#newPass').value===$('#currentPass').value)return notice('اختر كلمة مرور مختلفة عن المؤقتة.');m.pass=await hash($('#newPass').value);m.mustChangePassword=false;audit('تغيير كلمة المرور المؤقتة عند أول دخول');save();notice('تم تغيير كلمة المرور. مرحبًا بك في بوابة العائلة.');render()};return}
  const pendingReq=state.requests.filter(r=>FamilyCore.visibleRequest(m,r)&&r.status==='pending').length;
  const myTaskAlerts=FamilyCore.activeAssignedTasks(state.tasks,m).length;
  const tabs=[['today','لوحة اليوم'],['tasks','مهام الأبناء والمشاوير'+(myTaskAlerts?' ('+myTaskAlerts+' تنبيه)':'')],['requests','طلبات الأبناء'+(pendingReq?' ('+pendingReq+' بانتظار الاعتماد)':'')],['points','النقاط والمكافآت'],['shopping','مقاضي وطلبات'],['events','مواعيد وتذكيرات'],['profile','بياناتي'],['mail','البريد الداخلي'+(FamilyCore.unreadMail(m,state.messages)?' ('+FamilyCore.unreadMail(m,state.messages)+' غير مقروء)':'')],['archive','المؤرشف']];if(m.role==='owner')tabs.push(['salary','راتبي'],['settings','إعدادات العائلة']);
  app.innerHTML=`<section class="card"><h2>مرحبًا: ${esc(displayName(m))}</h2><p><span class="badge">${esc(FamilyCore.ROLES[m.role])}</span>${m.birthDate?` <span class="badge">عمرك: ${esc(FamilyCore.formatAge(m.birthDate,todayStr()))}</span>`:''}</p><nav>${tabs.map(t=>`<button data-view="${t[0]}" class="${view===t[0]?'active':''}">${t[1]}</button>`).join('')}<button id="logout">تسجيل الخروج</button></nav></section><div id="body"></div>`;
  document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{view=b.dataset.view;render()});
- $('#logout').onclick=async()=>{if(await confirmBox('تسجيل الخروج','هل تريد تسجيل الخروج من بوابة العائلة؟')){sessionStorage.removeItem(SESS);render()}};
+ $('#logout').onclick=async()=>{if(await confirmBox('تسجيل الخروج','هل تريد تسجيل الخروج من بوابة العائلة؟')){sessionStorage.removeItem(SESS);if(cloudMode()&&cloudUser)await FamilyCloud.signOut();else render()}};
  if(view==='salary'&&m.role!=='owner')view='today';
  ({today:renderToday,tasks:renderTasks,requests:renderRequests,points:renderPoints,shopping:renderShopping,events:renderEvents,mail:renderMail,profile:renderProfile,archive:renderArchive,salary:renderSalary,settings:renderSettings}[view]||renderToday)(m);
 }
@@ -202,6 +409,25 @@ function renderProfile(m){
   if(err==='invalid-email')return notice('البريد الإلكتروني غير صحيح.');
   if(err==='duplicate')return notice('رقم الجوال أو البريد مسجل لفرد آخر أصلًا.');
   if(err)return notice('تعذر تحديث البيانات. حدّث الصفحة وحاول مرة أخرى.');
+  if(cloudMode()&&cloudUser){
+   if(newPass||newPass2){
+    if(!FamilyCore.validNewPassword(newPass,current))return notice('كلمة المرور الجديدة يجب أن تكون 8 أحرف أو أكثر ومختلفة عن الحالية.');
+    if(newPass!==newPass2)return notice('تأكيد كلمة المرور لا يطابق الجديدة.');
+   }
+   const cloudChanges=[];if(phone!==FamilyCore.normalizePhone(m.phone))cloudChanges.push('رقم الجوال');if(email!==FamilyCore.normalizeEmail(m.email))cloudChanges.push('البريد الإلكتروني');if(newPass)cloudChanges.push('كلمة المرور');
+   if(!cloudChanges.length)return notice('لا تغيير لتحديثه. عدّل الجوال أو البريد أو أدخل كلمة مرور جديدة.');
+   if(!await confirmBox('تحديث بياناتي','سيتحدث '+cloudChanges.join(' و')+'. تغيير البريد يحتاج تأكيدًا من رابط يصل بريدك الجديد قبل أن يصبح بريد الدخول. الاسم وتاريخ الميلاد والدور لن تتغير. هل تؤكد؟'))return;
+   try{
+    if(newPass)await FamilyCloud.updatePassword(current,newPass);
+    else await FamilyCloud.reauth(current);
+    if(email!==FamilyCore.normalizeEmail(m.email))await FamilyCloud.verifyBeforeUpdateEmail(current,email);
+   }catch(err){return notice(cloudErrorText(err))}
+   FamilyCore.applyContactUpdate(state.members,m.id,phone,FamilyCore.normalizeEmail(m.email));
+   if(newPass)m.mustChangePassword=false;
+   audit('تحديث فرد بياناته بنفسه: '+cloudChanges.join(' و'));save();
+   notice(email!==FamilyCore.normalizeEmail(m.email)?'أُرسل رابط تأكيد إلى بريدك الجديد. افتحه ليصبح بريد الدخول، وحُفظت بقية التغييرات.':'حُدّثت بياناتك: '+cloudChanges.join(' و')+'.');
+   render();return;
+  }
   if(await hash(current)!==m.pass)return notice('كلمة المرور الحالية غير صحيحة، فلم يتغير شيء.');
   if(newPass||newPass2){
    if(!FamilyCore.validNewPassword(newPass,current))return notice('كلمة المرور الجديدة يجب أن تكون 8 أحرف أو أكثر ومختلفة عن الحالية.');
@@ -252,7 +478,7 @@ function renderSettings(m){if(m.role!=='owner')return;const s=state.settings;
  <label>تاريخ الميلاد<input id="cBirthDate" type="date" max="${todayStr()}"></label>
  <button class="primary">حفظ تصحيح الاسم وتاريخ الميلاد</button></form></section>
  <section class="card"><h3>تحديث جوال وبريد فرد</h3><p class="muted">هذا القسم لرقم الجوال والبريد فقط. تصحيح الاسم وتاريخ الميلاد من القسم أعلاه، وإعادة تعيين كلمة المرور المؤقتة أدناه، وكل فرد يستطيع تحديث جواله وبريده وكلمة مروره بنفسه من تبويب «بياناتي».</p><form id="editMember"><label>الفرد<select id="eMember">${memberOptions}</select></label><label>رقم الجوال<input id="ePhone" inputmode="tel" required placeholder="05xxxxxxxx"></label><label>البريد الإلكتروني<input id="eEmail" type="email" required></label><button class="primary">حفظ تحديث الجوال والبريد</button></form></section>
- <section class="card"><h3>إعادة تعيين كلمة مرور فرد</h3><p>ضع كلمة مؤقتة جديدة وأرسلها له واتساب، وسيُلزم بتغييرها عند دخوله التالي.</p><form id="resetPass"><label>الفرد<select id="rMember">${memberOptions}</select></label>${passField('rPass','كلمة المرور المؤقتة الجديدة')}<button class="primary">إعادة التعيين</button></form></section>
+ <section class="card"><h3>إعادة تعيين كلمة مرور فرد</h3><p>في المزامنة السحابية يُرسل رابط استعادة إلى بريد الفرد ليضع كلمة مروره بنفسه، ولا تصل كلمة مروره إليك.</p><form id="resetPass"><label>الفرد<select id="rMember">${memberOptions}</select></label>${passField('rPass','كلمة المرور المؤقتة الجديدة (للنسخة المحلية فقط)',false)}<button class="primary">إرسال رابط الاستعادة</button></form></section>
  <section class="card"><h3>الصلاحيات الافتراضية القابلة للتعديل</h3><form id="perms">
  <label><input type="checkbox" id="wifePartner" ${s.wifePartner?'checked':''}> زوجتي شريكة إدارة بيت</label>
  <label><input type="checkbox" id="childShopping" ${s.childCanAddShopping?'checked':''}> الأبناء يضيفون طلبات مقاضي</label>
@@ -272,8 +498,12 @@ function renderSettings(m){if(m.role!=='owner')return;const s=state.settings;
   if(temp.length<8)return notice('كلمة المرور المؤقتة قصيرة. اجعلها 8 أحرف أو أكثر.');
   if(birthDate&&!FamilyCore.validBirthDate(birthDate,todayStr()))return notice('تاريخ الميلاد غير صحيح.');
   if(FamilyCore.duplicateMember(state.members,phone,email))return notice('رقم الجوال أو البريد مسجل لفرد آخر أصلًا.');
-  const u={id:uid(),name:FamilyCore.memberNameForRole(role,enteredName,state.members),phone,email,pass:await hash(temp),role,birthDate:birthDate||'',mustChangePassword:true};
+  const u={id:uid(),name:FamilyCore.memberNameForRole(role,enteredName,state.members),phone,email,pass:'',role,birthDate:birthDate||'',mustChangePassword:true};
   if(FamilyCore.isChildRole(role))u.firstName=enteredName;
+  if(cloudMode()&&cloudFamilyId){
+   try{u.id=await FamilyCloud.createMemberAccount(email,temp);await FamilyCloud.createMemberDocs(cloudFamilyId,u)}
+   catch(err){return notice(cloudErrorText(err))}
+  }else u.pass=await hash(temp);
   state.members.push(u);audit('إنشاء حساب فرد من مدير العائلة');save();lastWhatsAppMessage=FamilyCore.whatsappMessage(u,temp,location.href,state.members);notice('أُنشئ حساب '+displayName(u)+'. انسخ رسالة واتساب وأرسلها له.');render()};
  const fillCorrection=()=>{const u=state.members.find(x=>x.id===$('#cMember').value);if(!u){$('#cNameLabel').textContent='الاسم';$('#cName').value='';$('#cBirthDate').value='';$('#cNamePreview').textContent='أضف زوجتك أو أحد أبنائك أولًا، ثم صحح الاسم أو تاريخ الميلاد من هنا.';return}$('#cNameLabel').textContent=nameLabelForRole(u.role);$('#cName').value=FamilyCore.isChild(u)?FamilyCore.childFirstName(u):FamilyCore.normalizeName(u.name);$('#cBirthDate').value=u.birthDate||'';$('#cNamePreview').textContent=namePreview(u.role,$('#cName').value)};
  $('#cMember').onchange=fillCorrection;$('#cName').oninput=()=>{const u=state.members.find(x=>x.id===$('#cMember').value);if(u)$('#cNamePreview').textContent=namePreview(u.role,$('#cName').value)};fillCorrection();
@@ -297,9 +527,17 @@ function renderSettings(m){if(m.role!=='owner')return;const s=state.settings;
   if(err==='invalid-email')return notice('البريد الإلكتروني غير صحيح.');
   if(err==='duplicate')return notice('رقم الجوال أو البريد مسجل لفرد آخر أصلًا.');
   if(err)return notice('تعذر تحديث البيانات. حدّث الصفحة وحاول مرة أخرى.');
+  if(cloudMode()&&cloudFamilyId&&email!==FamilyCore.normalizeEmail(u.email))return notice('بريد دخول الفرد لا يغيره رب الأسرة من هنا حتى لا ينكسر دخوله. يغيّره الفرد بنفسه من تبويب بياناتي ويؤكده من رابط يصل بريده الجديد، ويمكنك تحديث رقم جواله هنا.');
   if(!await confirmBox('تحديث جوال وبريد فرد','سيتحدث رقم جوال وبريد '+displayName(u)+' فورًا ويكون دخوله بهما بعدها. الاسم وتاريخ الميلاد والدور وكلمة المرور لن تتغير من تحديث البيانات هذا. هل تؤكد؟'))return;
   FamilyCore.applyContactUpdate(state.members,u.id,phone,email);audit('تحديث رب الأسرة جوال وبريد فرد');save();notice('حُدّث جوال وبريد '+displayName(u)+'.');render()};
- $('#resetPass').onsubmit=async e=>{e.preventDefault();const u=state.members.find(x=>x.id===$('#rMember').value);if(!u)return notice('أضف فردًا أولًا ثم أعد تعيين كلمة مروره.');const temp=$('#rPass').value;if(temp.length<8)return notice('كلمة المرور المؤقتة قصيرة. اجعلها 8 أحرف أو أكثر.');if(!await confirmBox('إعادة تعيين كلمة مرور','ستتوقف كلمة مرور '+displayName(u)+' الحالية فورًا وتلزمه المؤقتة الجديدة عند الدخول. هل تؤكد؟'))return;u.pass=await hash(temp);u.mustChangePassword=true;audit('إعادة تعيين كلمة مرور فرد');save();lastWhatsAppMessage=FamilyCore.whatsappMessage(u,temp,location.href,state.members);notice('أُعيد تعيين كلمة مرور '+displayName(u)+'. انسخ رسالة واتساب وأرسلها له.');render()};
+ $('#resetPass').onsubmit=async e=>{e.preventDefault();const u=state.members.find(x=>x.id===$('#rMember').value);if(!u)return notice('أضف فردًا أولًا ثم أعد تعيين كلمة مروره.');
+  if(cloudMode()&&cloudFamilyId){
+   if(!await confirmBox('إرسال رابط استعادة كلمة المرور','سيصل رابط استعادة إلى بريد '+displayName(u)+' ليضع كلمة مروره بنفسه. هل تؤكد الإرسال؟'))return;
+   try{await FamilyCloud.sendPasswordReset(u.email)}catch(err){return notice(cloudErrorText(err))}
+   u.mustChangePassword=true;audit('إرسال رابط استعادة كلمة مرور فرد');save();notice('أُرسل رابط الاستعادة إلى بريد '+displayName(u)+'. قد يصل في البريد غير المرغوب.');render();return;
+  }
+  const temp=$('#rPass').value;if(temp.length<8)return notice('كلمة المرور المؤقتة قصيرة. اجعلها 8 أحرف أو أكثر.');if(!await confirmBox('إعادة تعيين كلمة مرور','ستتوقف كلمة مرور '+displayName(u)+' الحالية فورًا وتلزمه المؤقتة الجديدة عند الدخول. هل تؤكد؟'))return;u.pass=await hash(temp);u.mustChangePassword=true;audit('إعادة تعيين كلمة مرور فرد');save();lastWhatsAppMessage=FamilyCore.whatsappMessage(u,temp,location.href,state.members);notice('أُعيد تعيين كلمة مرور '+displayName(u)+'. انسخ رسالة واتساب وأرسلها له.');render()};
  $('#perms').onsubmit=async e=>{e.preventDefault();if(!await confirmBox('تعديل الصلاحيات','ستتغير صلاحيات زوجتك وأبنائك فورًا. هل تؤكد؟'))return;s.wifePartner=$('#wifePartner').checked;s.childCanAddShopping=$('#childShopping').checked;s.childSeesFamilyEvents=$('#childEvents').checked;audit('تعديل الصلاحيات');save();notice('حُفظت الصلاحيات.');render()}}
 const theme=$('#theme');theme.value=localStorage.getItem('familyPortalTheme')||'sky';document.body.dataset.theme=theme.value;theme.onchange=()=>{document.body.dataset.theme=theme.value;localStorage.setItem('familyPortalTheme',theme.value)};
 render();
+if(cloudMode())FamilyCloud.onAuth(user=>handleCloudUser(user));

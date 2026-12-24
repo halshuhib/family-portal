@@ -1,7 +1,19 @@
 rules_version = '2';
+// بوابة عائلتنا — قواعد عزل Firestore (تُنشَر من Firebase Console فقط، لا من GitHub)
+// مالك النظام ضمني: حسابه المعتمد يُسجَّل مرة واحدة في مجموعة systemOwners
+// من وحدة تحكم Firebase بواسطة صاحب المشروع نفسه، فلا يظهر بريده في الكود
+// العام ولا تظهر أي تسمية لمالك منصة في الواجهة. صلاحياته للإشراف والاسترداد
+// فقط: لا يقرأ راتب رب الأسرة ولا تواريخ الميلاد الخاصة ولا رسائل العائلة
+// إلا بصفته عضوًا في العائلة نفسها.
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() { return request.auth != null; }
+    function isSystemOwner() {
+      return signedIn() && exists(/databases/$(database)/documents/systemOwners/$(request.auth.uid));
+    }
+    function familyData(familyId) {
+      return get(/databases/$(database)/documents/families/$(familyId)).data;
+    }
     function member(familyId) {
       return get(/databases/$(database)/documents/families/$(familyId)/members/$(request.auth.uid)).data;
     }
@@ -9,141 +21,228 @@ service cloud.firestore {
       return signedIn() && exists(/databases/$(database)/documents/families/$(familyId)/members/$(request.auth.uid));
     }
     function isOwner(familyId) { return isMember(familyId) && member(familyId).role == 'owner'; }
-    function isParent(familyId) { return isMember(familyId) && member(familyId).role in ['owner','wife']; }
+    function isParent(familyId) { return isMember(familyId) && member(familyId).role in ['owner', 'wife']; }
     function memberById(familyId, uid) {
       return get(/databases/$(database)/documents/families/$(familyId)/members/$(uid)).data;
     }
+    function unchanged(field) {
+      return request.resource.data[field] == resource.data[field];
+    }
+    // ترحيل البيانات المحلية التاريخية بيد رب الأسرة من كمبيوتره: مستندات
+    // موسومة migratedFromLocal ينشئها مالك العائلة وحده، فلا تضيع مهام
+    // ورسائل ومصروفات أنشأها أفراد آخرون محليًا قبل الربط.
+    function migratedCreate(familyId) {
+      return isOwner(familyId)
+        && request.resource.data.get('migratedFromLocal', false) == true;
+    }
+
+    // سجل مالكي النظام: يُكتب من وحدة التحكم فقط (لا كتابة من العميل إطلاقًا).
+    match /systemOwners/{uid} {
+      allow get: if signedIn() && request.auth.uid == uid;
+      allow list: if isSystemOwner();
+      allow create, update, delete: if false;
+    }
+
+    // ربط كل حساب بعائلته حتى يدخل من أي جهاز ويصل لعائلته مباشرة.
+    match /userFamilies/{uid} {
+      allow get: if signedIn() && (request.auth.uid == uid || isSystemOwner()
+        || isOwner(resource.data.familyId));
+      allow list: if isSystemOwner();
+      // رب الأسرة يربط أفراد عائلته عند إنشائهم؛ والفرد يربط نفسه عند الإعداد الأول.
+      allow create: if signedIn() && (request.auth.uid == uid
+        || isOwner(request.resource.data.familyId));
+      allow update: if isSystemOwner() || isOwner(resource.data.familyId);
+      allow delete: if false;
+    }
+
+    // فهرس دخول برقم الجوال: معرّف المستند تجزئة SHA-256 للرقم، ويحمل بريد
+    // الدخول فقط. القراءة المفردة عامة حتى يعمل الدخول بالجوال قبل تسجيل
+    // الدخول، والسرد ممنوع. الخطر الموثّق: من يعرف رقم جوال فرد ويجزّئه يستطيع
+    // معرفة بريد دخوله (لا كلمة مروره ولا أي بيانات عائلية).
+    match /loginIndex/{phoneHash} {
+      allow get: if true;
+      allow list: if false;
+      allow create, update: if signedIn()
+        && (isOwner(request.resource.data.familyId)
+            || (request.resource.data.uid == request.auth.uid
+                && isMember(request.resource.data.familyId)));
+      allow delete: if signedIn() && (isOwner(resource.data.familyId)
+        || resource.data.uid == request.auth.uid);
+    }
 
     match /families/{familyId} {
-      allow read: if isMember(familyId);
+      allow get: if isMember(familyId) || isSystemOwner();
+      allow list: if isSystemOwner();
       allow create: if signedIn() && request.resource.data.ownerId == request.auth.uid;
-      allow update: if isOwner(familyId);
+      allow update: if isOwner(familyId) || isSystemOwner();
       allow delete: if false;
 
       match /members/{uid} {
-        allow read: if isMember(familyId);
-        // Owner (head of family) provisions members with phone/email and a temporary password; no public self-join.
-        // Wife name is stored in full as entered. Children store firstName only;
-        // display name appends the head of family's name. Ordinary data update
-        // is phone/email only (password lives in Auth). Only the head of family
-        // may additionally correct a wife's full name or a child's firstName;
-        // role can never change through an update.
-        allow create: if isOwner(familyId);
-        allow update: if (request.auth.uid == uid
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['phone', 'email', 'mustChangePassword']))
+        allow read: if isMember(familyId) || isSystemOwner();
+        // إنشاء الأفراد بيد رب الأسرة؛ واستثناء الإعداد الأول: رب الأسرة ينشئ
+        // مستند عضويته هو نفسه في عائلة يملكها (حل مشكلة البداية).
+        allow create: if isOwner(familyId)
+          || (signedIn() && request.auth.uid == uid
+              && familyData(familyId).ownerId == request.auth.uid
+              && request.resource.data.role == 'owner');
+        // تحديث البيانات العادي: الجوال والبريد وعلامة تغيير كلمة المرور فقط
+        // (كلمة المرور نفسها في Firebase Auth). ورب الأسرة وحده يصحح اسم
+        // الزوجة الكامل أو الاسم الأول للأبناء. الدور لا يتغير أبدًا بالتحديث.
+        allow update: if unchanged('role') && (
+          (request.auth.uid == uid
+            && request.resource.data.diff(resource.data).affectedKeys()
+                 .hasOnly(['phone', 'email', 'mustChangePassword']))
           || (isOwner(familyId) && resource.data.role in ['wife', 'son', 'daughter']
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['phone', 'email', 'mustChangePassword', 'name', 'firstName']));
+            && request.resource.data.diff(resource.data).affectedKeys()
+                 .hasOnly(['phone', 'email', 'mustChangePassword', 'name', 'firstName'])));
         allow delete: if false;
-        // Birth date is private: keep it in members/{uid}/private/profile, readable
-        // only by parents or the member themself (Firestore has no field-level rules).
+
+        // تاريخ الميلاد خاص: للوالدين وصاحبه فقط، ولا لمالك النظام بصفته تلك.
         match /private/{doc} {
           allow read: if isParent(familyId) || request.auth.uid == uid;
-          // Birth date is entered by the owner at account creation. It is not
-          // editable through a member's own data update; only the head of
-          // family may correct it for the wife and children.
-          allow create: if isOwner(familyId);
-          allow update: if isOwner(familyId) && memberById(familyId, uid).role in ['wife', 'son', 'daughter']
+          allow create: if isOwner(familyId)
+            || (signedIn() && request.auth.uid == uid
+                && familyData(familyId).ownerId == request.auth.uid);
+          allow update: if isOwner(familyId)
+            && memberById(familyId, uid).role in ['wife', 'son', 'daughter']
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['birthDate']);
           allow delete: if false;
         }
       }
+
       match /tasks/{id} {
-        // Tasks are assigned by father or mother only, classified by the child's
-        // age band; the child confirms completion, a parent approves points.
-        allow read: if isParent(familyId) || (isMember(familyId) && (resource.data.assigneeId == request.auth.uid || resource.data.createdBy == request.auth.uid));
-        allow create: if isParent(familyId) && request.resource.data.createdBy == request.auth.uid;
-        allow update: if isParent(familyId) || (isMember(familyId) && resource.data.assigneeId == request.auth.uid);
+        allow read: if isParent(familyId)
+          || (isMember(familyId) && (resource.data.assigneeId == request.auth.uid
+              || resource.data.createdBy == request.auth.uid));
+        allow create: if migratedCreate(familyId)
+          || (isParent(familyId) && request.resource.data.createdBy == request.auth.uid);
+        // الوالد يدير المهمة ويعتمد نقاطها؛ والمكلف يؤكد إنجازه فقط دون لمس
+        // النقاط أو الحالة المعتمدة، فلا يستطيع منح نفسه نقاطًا.
+        allow update: if unchanged('createdBy') && unchanged('assigneeId') && (
+          isParent(familyId)
+          || (isMember(familyId) && resource.data.assigneeId == request.auth.uid
+              && resource.data.status in ['new', 'returned']
+              && request.resource.data.status == 'claimed'
+              && request.resource.data.diff(resource.data).affectedKeys()
+                   .hasOnly(['status', 'claimedDate'])));
         allow delete: if false;
       }
+
       match /requests/{id} {
-        // Child requests: private ones only for the child and addressed parents,
-        // general household ones for the family. Paid requests need parent approval;
-        // fundingSource follows the approver (mother -> her allowance, father -> salary).
-        allow read: if isMember(familyId) && (resource.data.createdBy == request.auth.uid || request.auth.uid in resource.data.toParentIds || resource.data.scope == 'general');
-        allow create: if isMember(familyId) && request.resource.data.createdBy == request.auth.uid;
-        allow update: if isParent(familyId) && request.auth.uid in resource.data.toParentIds;
+        allow read: if isMember(familyId) && (resource.data.createdBy == request.auth.uid
+          || request.auth.uid in resource.data.toParentIds
+          || resource.data.scope == 'general');
+        allow create: if migratedCreate(familyId)
+          || (isMember(familyId) && request.resource.data.createdBy == request.auth.uid);
+        allow update: if isParent(familyId)
+          && request.auth.uid in resource.data.toParentIds
+          && unchanged('createdBy') && unchanged('toParentIds');
         allow delete: if false;
       }
+
       match /expenses/{id} {
-        // Expenses recorded when an approved paid request is bought, each with
-        // fundingSource: mother-approved -> wifeAllowance, father-approved ->
-        // ownerSalary (his salary + household budget).
         allow read: if isParent(familyId);
-        allow create, update: if isParent(familyId);
+        allow create: if migratedCreate(familyId)
+          || (isParent(familyId) && request.resource.data.recordedBy == request.auth.uid);
+        allow update: if isParent(familyId) && unchanged('recordedBy');
         allow delete: if false;
       }
+
       match /budget/{id} {
-        // Monthly household budget and the wife's weekly/monthly allowance are
-        // set by the head of family only; parents read both balances.
         allow read: if isParent(familyId);
         allow create, update: if isOwner(familyId);
         allow delete: if false;
       }
+
       match /wifeAllowance/{id} {
-        // Wife's weekly/monthly allowance amount+period: owner sets, parents read.
         allow read: if isParent(familyId);
         allow create, update: if isOwner(familyId);
         allow delete: if false;
       }
+
       match /wifeAllowanceMovements/{id} {
-        // Wife allowance ledger: her grocery spend from her allowance, approved
-        // support credits, leftover returns to the husband and owner top-up
-        // transfers. Parents read the full ledger; the wife records her own
-        // spend/returns, the owner records credits/top-ups. No delete.
         allow read: if isParent(familyId);
-        allow create: if isParent(familyId) && request.resource.data.createdBy == request.auth.uid;
-        allow update: if isParent(familyId);
+        allow create: if migratedCreate(familyId)
+          || (isParent(familyId) && request.resource.data.createdBy == request.auth.uid);
+        allow update: if isParent(familyId) && unchanged('createdBy');
         allow delete: if false;
       }
+
       match /wifeSupportRequests/{id} {
-        // Estimated financial support the wife asks her husband for: she raises
-        // it with a reason and amount, he approves (crediting her balance) or
-        // rejects; she records spending from it and returns any leftover.
         allow read: if isParent(familyId);
-        allow create: if isMember(familyId) && member(familyId).role == 'wife'
-          && request.resource.data.createdBy == request.auth.uid;
-        allow update: if isParent(familyId);
+        allow create: if migratedCreate(familyId)
+          || (isMember(familyId) && member(familyId).role == 'wife'
+              && request.resource.data.createdBy == request.auth.uid);
+        // الزوج يحسم الطلب، والزوجة تغلقه فقط عند صرفه أو إرجاعه كاملًا.
+        allow update: if unchanged('createdBy') && (isOwner(familyId)
+          || (member(familyId).role == 'wife'
+              && resource.data.createdBy == request.auth.uid
+              && resource.data.status == 'approved'
+              && request.resource.data.status == 'settled'
+              && request.resource.data.diff(resource.data).affectedKeys()
+                   .hasOnly(['status'])));
         allow delete: if false;
       }
+
       match /reward/{id} {
-        // Monthly reward and its points target, set by the parents.
         allow read: if isMember(familyId);
         allow create, update: if isParent(familyId);
         allow delete: if false;
       }
+
       match /shopping/{id} {
-        allow read, create, update: if isMember(familyId);
+        allow read: if isMember(familyId);
+        allow create: if migratedCreate(familyId)
+          || (isMember(familyId) && request.resource.data.createdBy == request.auth.uid);
+        allow update: if isMember(familyId) && unchanged('createdBy');
         allow delete: if false;
       }
+
       match /events/{id} {
-        allow read: if isMember(familyId) && (resource.data.scope == 'family' || resource.data.ownerId == request.auth.uid || (resource.data.scope == 'parents' && isParent(familyId)));
-        allow create, update: if isParent(familyId);
+        allow read: if isMember(familyId) && (resource.data.scope == 'family'
+          || resource.data.ownerId == request.auth.uid
+          || (resource.data.scope == 'parents' && isParent(familyId)));
+        allow create: if migratedCreate(familyId)
+          || (isParent(familyId) && request.resource.data.ownerId == request.auth.uid);
+        allow update: if isParent(familyId) && unchanged('ownerId');
         allow delete: if false;
       }
+
       match /messages/{id} {
-        // Internal family mail: sender or named recipients only; no attachments in this version.
-        // Task assignment alerts use this same internal mail. WhatsApp alerts are
-        // manual copy/wa.me links prepared in the client; no server sends WhatsApp.
-        allow read: if isMember(familyId) && (resource.data.fromId == request.auth.uid || request.auth.uid in resource.data.toIds);
-        allow create: if isMember(familyId) && request.resource.data.fromId == request.auth.uid;
-        allow update: if isMember(familyId) && (resource.data.fromId == request.auth.uid || request.auth.uid in resource.data.toIds);
+        // بريد داخلي: المرسل والمستقبلون المسمّون فقط. التحديث لعلامات
+        // القراءة والأرشفة فقط، فلا يعدّل أحد نص رسالة غيره.
+        allow read: if isMember(familyId) && (resource.data.fromId == request.auth.uid
+          || request.auth.uid in resource.data.toIds);
+        allow create: if migratedCreate(familyId)
+          || (isMember(familyId) && request.resource.data.fromId == request.auth.uid);
+        allow update: if isMember(familyId)
+          && (resource.data.fromId == request.auth.uid
+              || request.auth.uid in resource.data.toIds)
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['readBy', 'archivedBy']);
         allow delete: if false;
       }
+
       match /salary/{id} {
-        // Head of family's salary: owner only, never the rest of the family.
+        // راتب رب الأسرة: له وحده، ولا لبقية العائلة ولا لمالك النظام بصفته تلك.
         allow read, create, update: if isOwner(familyId);
         allow delete: if false;
       }
+
       match /settings/{id} {
         allow read: if isMember(familyId);
-        allow write: if isOwner(familyId);
+        allow create, update: if isOwner(familyId);
+        allow delete: if false;
       }
+
       match /audit/{id} {
-        allow read: if isOwner(familyId);
-        allow create: if isMember(familyId);
+        allow read: if isOwner(familyId) || isSystemOwner();
+        allow create: if migratedCreate(familyId)
+          || (isMember(familyId) && request.resource.data.by == request.auth.uid);
         allow update, delete: if false;
       }
     }
+
     match /{document=**} { allow read, write: if false; }
   }
 }

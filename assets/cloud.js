@@ -96,17 +96,34 @@ const FamilyCloud = (() => {
   }
   // forceServer: قراءة من الخادم مباشرة لا من ذاكرة المتصفح، حتى يظهر
   // اعتماد مدير النظام فور تسجيله في وحدة التحكم دون انتظار تحديث الذاكرة.
+  // لا يُبتلع أي خطأ هنا: رفض الصلاحية أو تعذر الاتصال ليس «لم يُعتمد بعد»،
+  // وابتلاعه كان يعرض انتظارًا كاذبًا رغم وجود مستند الاعتماد ونشر القواعد.
+  async function getDoc(ref, forceServer) {
+    if (!forceServer) return ref.get();
+    try { return await ref.get({ source: 'server' }); }
+    catch (err) {
+      // انقطاع الشبكة وحده يرجع للذاكرة مؤقتًا؛ مستمع الاعتماد الحي أدناه
+      // يصحح الحالة فور عودة الاتصال. أما رفض الصلاحية فيُرفع كما هو.
+      if (String(err && err.code || '').includes('unavailable')) return ref.get();
+      throw err;
+    }
+  }
   async function familyIdFor(uid, forceServer) {
-    const snap = await db().collection('userFamilies').doc(uid)
-      .get(forceServer ? { source: 'server' } : undefined);
+    const snap = await getDoc(db().collection('userFamilies').doc(uid), forceServer);
     return snap.exists ? snap.data().familyId : null;
   }
   async function isSystemOwner(uid, forceServer) {
-    try {
-      const snap = await db().collection('systemOwners').doc(uid)
-        .get(forceServer ? { source: 'server' } : undefined);
-      return snap.exists;
-    } catch { return false; }
+    const snap = await getDoc(db().collection('systemOwners').doc(uid), forceServer);
+    return snap.exists;
+  }
+  // مستمع حي لمستند الاعتماد: الخادم يدفع ظهوره فور إنشائه أو نشر القواعد،
+  // فلا تعتمد الشاشة على نتيجة قراءة سلبية قديمة في ذاكرة المتصفح ولا على
+  // ضغط الزر. لقطات الذاكرة تُتجاهل حتى لا تعيد حالة انتظار قديمة.
+  function watchSystemOwner(uid, onChange, onError) {
+    return db().collection('systemOwners').doc(uid).onSnapshot(
+      { includeMetadataChanges: true },
+      snap => { if (!snap.metadata.fromCache) onChange(snap.exists); },
+      err => onError && onError(err));
   }
   async function memberDoc(familyId, uid) {
     const snap = await db().collection('families').doc(familyId)
@@ -333,7 +350,7 @@ const FamilyCloud = (() => {
 
   return { CONFIG, isConfigured, onAuth, currentUser, signIn, signUpOwner, signOut,
     createMemberAccount, reauth, updatePassword, verifyBeforeUpdateEmail, sendPasswordReset,
-    familyIdFor, isSystemOwner, memberDoc, createMemberDocs, ensureOwnerFamily,
+    familyIdFor, isSystemOwner, watchSystemOwner, memberDoc, createMemberDocs, ensureOwnerFamily,
     writeLoginIndex, uploadMigration, subscribeFamily, syncDiff, sha256Hex, clean };
 })();
 if (typeof module !== 'undefined') module.exports = FamilyCloud;

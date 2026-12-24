@@ -1,7 +1,7 @@
 'use strict';
 const $=s=>document.querySelector(s), KEY='familyPortalV1', SESS='familyPortalSession';
 let state=load(), view='today', mailBox='inbox', pointsMonth='', lastTaskWhatsApp=null;
-function load(){try{const st=Object.assign(FamilyCore.emptyState(),JSON.parse(localStorage.getItem(KEY)||'{}'));st.messages=st.messages||[];st.salary=st.salary||null;st.requests=st.requests||[];st.expenses=st.expenses||[];st.budget=st.budget||{monthly:null,months:{}};st.wifeAllowance=st.wifeAllowance||{amount:null,period:'monthly'};st.wifeAllowanceMovements=st.wifeAllowanceMovements||[];st.wifeSupportRequests=st.wifeSupportRequests||[];st.reward=st.reward||{description:'',targetPoints:null};st.version='0.12.9';return st}catch{return FamilyCore.emptyState()}}
+function load(){try{const st=Object.assign(FamilyCore.emptyState(),JSON.parse(localStorage.getItem(KEY)||'{}'));st.messages=st.messages||[];st.salary=st.salary||null;st.requests=st.requests||[];st.expenses=st.expenses||[];st.budget=st.budget||{monthly:null,months:{}};st.wifeAllowance=st.wifeAllowance||{amount:null,period:'monthly'};st.wifeAllowanceMovements=st.wifeAllowanceMovements||[];st.wifeSupportRequests=st.wifeSupportRequests||[];st.reward=st.reward||{description:'',targetPoints:null};st.version='0.12.10';return st}catch{return FamilyCore.emptyState()}}
 function save(){localStorage.setItem(KEY,JSON.stringify(state));if(typeof queueCloudSync==='function')queueCloudSync()}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function uid(){return crypto.randomUUID?crypto.randomUUID():Date.now()+'-'+Math.random()}
@@ -11,7 +11,7 @@ function notice(t){const n=$('#notice');n.textContent=t;n.classList.remove('hidd
 function confirmBox(title,text){return new Promise(res=>{const m=$('#modal');$('#modalTitle').textContent=title;$('#modalText').textContent=text;m.classList.remove('hidden');$('#modalYes').onclick=()=>{m.classList.add('hidden');res(true)};$('#modalNo').onclick=()=>{m.classList.add('hidden');res(false)}})}
 function audit(action){state.audit.push({id:uid(),by:me()?.id||'setup',action,at:new Date().toISOString()})}
 
-// --- Firebase cloud sync (v0.12.9) ---
+// --- Firebase cloud sync (v0.12.10) ---
 let useLocal=false;
 let cloudUser=null,cloudFamilyId=null,cloudMe=null,cloudBootDone=false,cloudReady=false,cloudStatus='',cloudUnsub=null,lastSynced=null,syncQueue=Promise.resolve(),remoteParts={},remoteSingles={},remotePrivate={},pendingRemote=false,lastMigrationMessages=[];
 function cloudMode(){return typeof FamilyCloud!=='undefined'&&FamilyCloud.isConfigured()}
@@ -23,7 +23,7 @@ function queueCloudSync(){
   .catch(err=>{console.error(err);notice('حُفظ التغيير على هذا الجهاز وتعذرت مزامنته الآن. تحقق من الاتصال وسيُعاد عند الحفظ التالي.');lastSynced=prev;});
 }
 function assembleRemote(){
- const next=FamilyCore.emptyState();next.version='0.12.9';
+ const next=FamilyCore.emptyState();next.version='0.12.10';
  const merge=key=>{const map=new Map();for(const [k,docs] of Object.entries(remoteParts)){if(k.startsWith(key+':'))for(const d of docs)map.set(d.id,d)}return[...map.values()]};
  // لا تمسح المزامنة كلمة المرور المحلية: تُحفظ تجزئتها مطابقة بالبريد أو الجوال
  // حتى يبقى الدخول المحلي على هذا الجهاز ممكنًا بعد أي مزامنة سحابية.
@@ -129,7 +129,7 @@ function cloudErrorText(err){
  if(code.includes('auth/email-already-in-use'))return 'هذا البريد مسجل أصلًا. سجّل الدخول به بدل إنشاء حساب جديد.';
  if(code.includes('auth/weak-password'))return 'كلمة المرور قصيرة. اجعلها 8 أحرف أو أكثر.';
  if(code.includes('phone-not-registered'))return 'رقم الجوال غير مسجل في بوابة العائلة. تحقق من الرقم أو ادخل بالبريد.';
- if(code.includes('network'))return 'تعذر الاتصال بالإنترنت. تحقق من اتصالك وحاول مرة أخرى.';
+ if(code.includes('unavailable')||code.includes('network'))return 'تعذر الوصول إلى Firebase من هذا المتصفح الآن. إن كنت داخل متصفح واتساب المدمج فافتح الرابط في سفاري مباشرة، ثم اضغط تحديث الحالة.';
  return 'تعذر إتمام العملية الآن. تحقق من البيانات والاتصال وحاول مرة أخرى.';
 }
 function downloadLocalBackup(){

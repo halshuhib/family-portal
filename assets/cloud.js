@@ -100,21 +100,62 @@ const FamilyCloud = (() => {
   // وابتلاعه كان يعرض انتظارًا كاذبًا رغم وجود مستند الاعتماد ونشر القواعد.
   async function getDoc(ref, forceServer) {
     if (!forceServer) return ref.get();
-    try { return await ref.get({ source: 'server' }); }
-    catch (err) {
-      // انقطاع الشبكة وحده يرجع للذاكرة مؤقتًا؛ مستمع الاعتماد الحي أدناه
-      // يصحح الحالة فور عودة الاتصال. أما رفض الصلاحية فيُرفع كما هو.
-      if (String(err && err.code || '').includes('unavailable')) return ref.get();
+    // لا رجوع لذاكرة المتصفح أبدًا عند طلب الخادم: الذاكرة الفارغة تعيد
+    // «المستند غير موجود» فيظهر انتظار كاذب رغم وجود الاعتماد (بلاغ جوال
+    // حسين 2026-12-24 على v0.12.9). أي فشل يُرفع صريحًا أو يُعالج بـREST.
+    return ref.get({ source: 'server' });
+  }
+  // قراءة بوابة الاعتماد عبر REST مباشرة برمز دخول المستخدم نفسه: اتصال
+  // HTTPS بسيط لا يعتمد على قناة Firestore الحية (WebChannel) التي قد
+  // تتعطل داخل متصفحات التطبيقات المدمجة كواتساب على الجوال، فكان فحص
+  // الاعتماد يفشل أو يقرأ ذاكرة فارغة رغم صحة المشروع والقواعد والمستند.
+  // القواعد نفسها تحكم REST: لا يقرأ إلا مستنده هو.
+  function restFieldValue(field) {
+    if (!field || typeof field !== 'object') return null;
+    if ('stringValue' in field) return field.stringValue;
+    if ('booleanValue' in field) return field.booleanValue;
+    if ('integerValue' in field) return Number(field.integerValue);
+    if ('doubleValue' in field) return field.doubleValue;
+    return null;
+  }
+  async function restGetDoc(path) {
+    const user = currentUser();
+    if (!user) throw new Error('not-signed-in');
+    const token = await user.getIdToken();
+    const url = 'https://firestore.googleapis.com/v1/projects/' + CONFIG.projectId
+      + '/databases/(default)/documents/' + path.split('/').map(encodeURIComponent).join('/');
+    const res = await fetch(url, { headers: { Authorization: 'Bearer ' + token } });
+    if (res.status === 404) return { exists: false, data: null };
+    if (!res.ok) {
+      const err = new Error('rest-' + res.status);
+      err.code = res.status === 403 ? 'permission-denied' : 'unavailable';
       throw err;
+    }
+    const body = await res.json();
+    const data = {};
+    for (const [k, v] of Object.entries(body.fields || {})) data[k] = restFieldValue(v);
+    return { exists: true, data };
+  }
+  // بوابتا الدخول (الاعتماد وربط العائلة): REST أولًا عند طلب الخادم،
+  // فإن تعذر فقراءة SDK من الخادم، ولا ذاكرة متصفح في أي حال.
+  async function gateDoc(collection, uid, forceServer) {
+    if (!forceServer) {
+      const snap = await getDoc(db().collection(collection).doc(uid), false);
+      return { exists: snap.exists, data: snap.exists ? snap.data() : null };
+    }
+    try { return await restGetDoc(collection + '/' + uid); }
+    catch (restErr) {
+      const snap = await getDoc(db().collection(collection).doc(uid), true);
+      return { exists: snap.exists, data: snap.exists ? snap.data() : null };
     }
   }
   async function familyIdFor(uid, forceServer) {
-    const snap = await getDoc(db().collection('userFamilies').doc(uid), forceServer);
-    return snap.exists ? snap.data().familyId : null;
+    const doc = await gateDoc('userFamilies', uid, forceServer);
+    return doc.exists ? doc.data.familyId : null;
   }
   async function isSystemOwner(uid, forceServer) {
-    const snap = await getDoc(db().collection('systemOwners').doc(uid), forceServer);
-    return snap.exists;
+    const doc = await gateDoc('systemOwners', uid, forceServer);
+    return doc.exists;
   }
   // مستمع حي لمستند الاعتماد: الخادم يدفع ظهوره فور إنشائه أو نشر القواعد،
   // فلا تعتمد الشاشة على نتيجة قراءة سلبية قديمة في ذاكرة المتصفح ولا على
@@ -350,7 +391,7 @@ const FamilyCloud = (() => {
 
   return { CONFIG, isConfigured, onAuth, currentUser, signIn, signUpOwner, signOut,
     createMemberAccount, reauth, updatePassword, verifyBeforeUpdateEmail, sendPasswordReset,
-    familyIdFor, isSystemOwner, watchSystemOwner, memberDoc, createMemberDocs, ensureOwnerFamily,
+    familyIdFor, isSystemOwner, watchSystemOwner, restGetDoc, memberDoc, createMemberDocs, ensureOwnerFamily,
     writeLoginIndex, uploadMigration, subscribeFamily, syncDiff, sha256Hex, clean };
 })();
 if (typeof module !== 'undefined') module.exports = FamilyCloud;

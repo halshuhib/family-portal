@@ -1,7 +1,7 @@
 'use strict';
 const $=s=>document.querySelector(s), KEY='familyPortalV1', SESS='familyPortalSession';
 let state=load(), view='today', mailBox='inbox', pointsMonth='', lastTaskWhatsApp=null;
-function load(){try{const st=Object.assign(FamilyCore.emptyState(),JSON.parse(localStorage.getItem(KEY)||'{}'));st.messages=st.messages||[];st.salary=st.salary||null;st.requests=st.requests||[];st.expenses=st.expenses||[];st.budget=st.budget||{monthly:null,months:{}};st.wifeAllowance=st.wifeAllowance||{amount:null,period:'monthly'};st.wifeAllowanceMovements=st.wifeAllowanceMovements||[];st.wifeSupportRequests=st.wifeSupportRequests||[];st.reward=st.reward||{description:'',targetPoints:null};st.version='0.12.6';return st}catch{return FamilyCore.emptyState()}}
+function load(){try{const st=Object.assign(FamilyCore.emptyState(),JSON.parse(localStorage.getItem(KEY)||'{}'));st.messages=st.messages||[];st.salary=st.salary||null;st.requests=st.requests||[];st.expenses=st.expenses||[];st.budget=st.budget||{monthly:null,months:{}};st.wifeAllowance=st.wifeAllowance||{amount:null,period:'monthly'};st.wifeAllowanceMovements=st.wifeAllowanceMovements||[];st.wifeSupportRequests=st.wifeSupportRequests||[];st.reward=st.reward||{description:'',targetPoints:null};st.version='0.12.7';return st}catch{return FamilyCore.emptyState()}}
 function save(){localStorage.setItem(KEY,JSON.stringify(state));if(typeof queueCloudSync==='function')queueCloudSync()}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function uid(){return crypto.randomUUID?crypto.randomUUID():Date.now()+'-'+Math.random()}
@@ -11,7 +11,7 @@ function notice(t){const n=$('#notice');n.textContent=t;n.classList.remove('hidd
 function confirmBox(title,text){return new Promise(res=>{const m=$('#modal');$('#modalTitle').textContent=title;$('#modalText').textContent=text;m.classList.remove('hidden');$('#modalYes').onclick=()=>{m.classList.add('hidden');res(true)};$('#modalNo').onclick=()=>{m.classList.add('hidden');res(false)}})}
 function audit(action){state.audit.push({id:uid(),by:me()?.id||'setup',action,at:new Date().toISOString()})}
 
-// --- Firebase cloud sync (v0.12.6) ---
+// --- Firebase cloud sync (v0.12.7) ---
 let useLocal=false;
 let cloudUser=null,cloudFamilyId=null,cloudMe=null,cloudBootDone=false,cloudReady=false,cloudStatus='',cloudUnsub=null,lastSynced=null,syncQueue=Promise.resolve(),remoteParts={},remoteSingles={},remotePrivate={},pendingRemote=false,lastMigrationMessages=[];
 function cloudMode(){return typeof FamilyCloud!=='undefined'&&FamilyCloud.isConfigured()}
@@ -23,7 +23,7 @@ function queueCloudSync(){
   .catch(err=>{console.error(err);notice('حُفظ التغيير على هذا الجهاز وتعذرت مزامنته الآن. تحقق من الاتصال وسيُعاد عند الحفظ التالي.');lastSynced=prev;});
 }
 function assembleRemote(){
- const next=FamilyCore.emptyState();next.version='0.12.6';
+ const next=FamilyCore.emptyState();next.version='0.12.7';
  const merge=key=>{const map=new Map();for(const [k,docs] of Object.entries(remoteParts)){if(k.startsWith(key+':'))for(const d of docs)map.set(d.id,d)}return[...map.values()]};
  // لا تمسح المزامنة كلمة المرور المحلية: تُحفظ تجزئتها مطابقة بالبريد أو الجوال
  // حتى يبقى الدخول المحلي على هذا الجهاز ممكنًا بعد أي مزامنة سحابية.
@@ -129,14 +129,16 @@ function renderCloudLogin(app){
  app.innerHTML=`<section class="card"><h2>من أين أدخل؟ — أنت مدير النظام ورب الأسرة معًا</h2>
  <p>في هذه البوابة الخاصة <b>حساب واحد لك</b> يجمع مدير النظام ورب الأسرة، ولا حساب مالك منفصل هنا. ادخل من نموذج «تسجيل الدخول» التالي ببريدك المعتمد وكلمة مرورك السحابية التي أنشأت بها الحساب.</p>
  <ol>
-  <li>إن أنشأت حساب رب الأسرة من قبل: ادخل أعلاه ولا تنشئه ثانية من نموذج «حساب رب الأسرة لأول مرة».</li>
-  <li>إن لم تنشئه بعد: أنشئه مرة واحدة من ذلك النموذج أسفل الصفحة ببريدك المعتمد وكلمة مرور تختارها.</li>
+  <li>إن أنشأت حساب رب الأسرة <b>السحابي لهذه البوابة</b> من قبل: ادخل من نموذج «تسجيل الدخول» التالي بكلمة المرور التي أنشأته بها، ولا تنشئه ثانية.</li>
+  <li>إن لم تنشئه بعد: <b>لا تستخدم نموذج الدخول</b>، فسيردك برسالة «غير صحيحة» لأن الحساب غير موجود أصلًا. أنشئه مرة واحدة من نموذج «حساب رب الأسرة لأول مرة» أسفل الصفحة ببريدك المعتمد وكلمة مرور تختارها لهذه البوابة.</li>
+  <li>كلمة مرور بوابة العائلات التجارية أو كلمة مرورك المحلية على جهاز آخر لا تفتح هذا الدخول السحابي، إلا إن كنت أنشأت هذا الحساب السحابي بها نفسها.</li>
   <li>إن ظهرت «بانتظار اعتماد حساب رب الأسرة» فكلمة مرورك صحيحة والدخول متوقف على تسجيل حسابك مديرًا للنظام في Firebase ونشر قواعد العزل، لا على كلمة المرور.</li>
   <li>على كمبيوترك حيث عائلتك المحلية: اضغط «دخول محلي كرب أسرة على هذا الجهاز» وادخل بجوالك أو بريدك وكلمة مرورك المحلية، دون انتظار السحابة.</li>
  </ol></section>
  <section class="card"><h2>تسجيل الدخول</h2>
  <p>بوابة مغلقة لعائلتك فقط، وبياناتها متزامنة بين الكمبيوتر والجوال. الدخول برقم الجوال أو البريد وكلمة المرور، ولا يوجد تسجيل عام للأفراد.</p>
- <form id="cloudLogin"><label>رقم الجوال أو البريد الإلكتروني<input id="identifier" required autocomplete="username" placeholder="05xxxxxxxx أو البريد"></label>${passField('pass','كلمة المرور')}<button class="primary">دخول</button></form>
+ <form id="cloudLogin"><label>رقم الجوال أو البريد الإلكتروني<input id="identifier" required autocomplete="username" placeholder="05xxxxxxxx أو البريد"></label>${passField('pass','كلمة المرور السحابية لهذه البوابة',true,'current-password')}<button class="primary">دخول</button></form>
+ <div id="loginHelp" class="hidden"><p><b>لماذا رُفض الدخول؟</b> هذه الرسالة تعني أحد أمرين ولا يكشف النظام أيهما حمايةً للحساب: إما أن حساب رب الأسرة السحابي لم يُنشأ بعد في هذه البوابة، أو أن كلمة المرور غير كلمة إنشائه. كلمة مرور البوابة التجارية أو المحلية لا تفتحه إلا إن أنشأته بها.</p><div class="row"><button id="goSignup" type="button" class="primary">أول مرة هنا — إنشاء حساب رب الأسرة</button><button id="goReset" type="button">أنشأته قبلًا ونسيت كلمته — رابط استعادة</button></div></div>
  <p class="muted">إن نسيت كلمة المرور السحابية اكتب بريدك أعلاه واضغط زر الاستعادة؛ يصلك رابط واحد تضع منه كلمة جديدة بنفسك، ولا تطلب رابطًا ثانيًا قبل فتحه لأن الجديد يلغي السابق.</p><button id="cloudReset" type="button">نسيت كلمة المرور — أرسل رابط استعادة لبريدي</button></section>
  ${localFallbackCard()}
  ${localOwner?`<section class="card"><h3>ترحيل بيانات هذا الجهاز</h3><p>وجدنا عائلة محلية على هذا الجهاز (${state.members.length} فرد). رحّلها مرة واحدة من الكمبيوتر الذي فيه البيانات، دون حذف النسخة المحلية.</p><button id="startMigration" class="primary">بدء ترحيل بيانات هذا الجهاز</button></section>`:''}
@@ -144,9 +146,11 @@ function renderCloudLogin(app){
  <form id="ownerSignup"><label>بريد رب الأسرة المعتمد<input id="ownerEmail" type="email" required autocomplete="email"></label>${passField('ownerPass','كلمة المرور')}<button class="primary">إنشاء حساب رب الأسرة</button></form></section>`;
  bindEyes();bindLocalEntry();
  $('#cloudReset').onclick=async()=>{const id=$('#identifier').value.trim();if(!id.includes('@'))return notice('اكتب بريدك الإلكتروني في حقل الدخول أولًا ثم اضغط زر الاستعادة.');try{await FamilyCloud.sendPasswordReset(id);notice('أُرسل رابط استعادة واحد إلى بريدك. افتحه وضع كلمة مرور جديدة بنفسك، ولا تطلب رابطًا آخر قبل فتحه.')}catch(err){notice(cloudErrorText(err))}};
- $('#cloudLogin').onsubmit=async e=>{e.preventDefault();try{await FamilyCloud.signIn($('#identifier').value,$('#pass').value)}catch(err){notice(cloudErrorText(err))}};
+ $('#cloudLogin').onsubmit=async e=>{e.preventDefault();try{await FamilyCloud.signIn($('#identifier').value,$('#pass').value)}catch(err){notice(cloudErrorText(err));const code=String(err&&err.code||err&&err.message||'');if(code.includes('invalid-credential')||code.includes('wrong-password')||code.includes('user-not-found')){$('#loginHelp').classList.remove('hidden');$('#loginHelp').scrollIntoView({behavior:'smooth',block:'center'})}}};
+ const goSignup=$('#goSignup');if(goSignup)goSignup.onclick=()=>{const id=$('#identifier').value.trim();if(id.includes('@'))$('#ownerEmail').value=id;$('#ownerSignup').scrollIntoView({behavior:'smooth',block:'center'});$('#ownerPass').focus()};
+ const goReset=$('#goReset');if(goReset)goReset.onclick=()=>$('#cloudReset').click();
  const mig=$('#startMigration');if(mig)mig.onclick=()=>{view='migrate';render()};
- $('#ownerSignup').onsubmit=async e=>{e.preventDefault();if($('#ownerPass').value.length<8)return notice('كلمة المرور قصيرة. اجعلها 8 أحرف أو أكثر.');try{await FamilyCloud.signUpOwner($('#ownerEmail').value,$('#ownerPass').value)}catch(err){notice(cloudErrorText(err))}};
+ $('#ownerSignup').onsubmit=async e=>{e.preventDefault();if($('#ownerPass').value.length<8)return notice('كلمة المرور قصيرة. اجعلها 8 أحرف أو أكثر.');try{await FamilyCloud.signUpOwner($('#ownerEmail').value,$('#ownerPass').value)}catch(err){notice(cloudErrorText(err));if(String(err&&err.code||'').includes('email-already-in-use')){const id=$('#identifier');id.value=$('#ownerEmail').value;$('#cloudLogin').scrollIntoView({behavior:'smooth',block:'center'});$('#pass').focus()}}};
 }
 function renderCloudWaiting(app){
  app.innerHTML=`<section class="card"><h2>${cloudStatus==='error'?'تعذر تحميل بوابة العائلة':'بانتظار اعتماد حساب رب الأسرة'}</h2>
@@ -246,7 +250,7 @@ function displayName(member){return FamilyCore.displayName(member,state.members)
 function memberName(id){const member=state.members.find(m=>m.id===id);return member?displayName(member):'--'}
 function todayStr(){return new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Riyadh'})}
 function dateLine(){$('#dateLine').textContent=FamilyCore.headerDateLine(new Date())}
-function passField(id,label,required=true){return `<div class="pass-wrap"><label>${label}<input id="${id}" type="password" autocomplete="new-password"${required?' required':''}></label><button type="button" class="eye-btn" data-eye="${id}" aria-label="إظهار كلمة المرور" title="إظهار كلمة المرور">👁️</button></div>`}
+function passField(id,label,required=true,autocomplete='new-password'){return `<div class="pass-wrap"><label>${label}<input id="${id}" type="password" autocomplete="${autocomplete}"${required?' required':''}></label><button type="button" class="eye-btn" data-eye="${id}" aria-label="إظهار كلمة المرور" title="إظهار كلمة المرور">👁️</button></div>`}
 function bindEyes(){document.querySelectorAll('[data-eye]').forEach(b=>b.onclick=()=>{const i=document.getElementById(b.dataset.eye);i.type=i.type==='password'?'text':'password';b.textContent='👁️';const show=i.type==='password';b.setAttribute('aria-label',show?'إظهار كلمة المرور':'إخفاء كلمة المرور');b.title=show?'إظهار كلمة المرور':'إخفاء كلمة المرور'})}
 function render(){
  dateLine(); const m=me(), app=$('#app');
@@ -260,9 +264,9 @@ function render(){
  }
  if(!state.members.some(x=>x.role==='owner')){app.innerHTML=`<section class="card"><h2>إعداد بوابة العائلة</h2><p>بوابة مغلقة لعائلتك فقط. أنشئ حسابك أولًا برقم جوالك وبريدك، ثم أدخل بيانات أفراد عائلتك بنفسك وضع لكل فرد كلمة مرور مؤقتة ترسلها له واتساب.</p><form id="setup"><label>اسمك الكامل (رب الأسرة)<input id="name" required autocomplete="name"></label><label>رقم الجوال<input id="phone" inputmode="tel" required autocomplete="tel" placeholder="05xxxxxxxx"></label><label>البريد الإلكتروني<input id="email" type="email" required autocomplete="email"></label><label>تاريخ ميلادك<input id="birthDate" type="date" max="${todayStr()}"></label>${passField('pass','كلمة المرور')}<button class="primary">إنشاء حسابي</button></form><p class="muted">البيانات محلية في هذا المتصفح حتى ربط Firebase واختبار حسابين. لا موقع ولا ملفات حساسة.</p></section>`;bindEyes();
   $('#setup').onsubmit=async e=>{e.preventDefault();if(!FamilyCore.validPhone($('#phone').value))return notice('رقم الجوال غير صحيح. أدخل رقمًا سعوديًا يبدأ بـ05.');if(!FamilyCore.validEmail($('#email').value))return notice('البريد الإلكتروني غير صحيح.');if($('#birthDate').value&&!FamilyCore.validBirthDate($('#birthDate').value,todayStr()))return notice('تاريخ الميلاد غير صحيح.');const member={id:uid(),name:FamilyCore.normalizeName($('#name').value),phone:FamilyCore.normalizePhone($('#phone').value),email:FamilyCore.normalizeEmail($('#email').value),pass:await hash($('#pass').value),role:'owner',birthDate:$('#birthDate').value||'',mustChangePassword:false};state.members.push(member);sessionStorage.setItem(SESS,member.id);audit('إنشاء حساب مدير العائلة');save();notice('تم إنشاء حسابك. أدخل أفراد عائلتك من إعدادات العائلة.');render()};return}
- if(!m){app.innerHTML=`<section class="card"><h2>تسجيل الدخول</h2><p>الدخول لأفراد العائلة الذين أنشأ مدير العائلة حساباتهم فقط، ولا يوجد تسجيل عام.</p><form id="login"><label>رقم الجوال أو البريد الإلكتروني<input id="identifier" required autocomplete="username" placeholder="05xxxxxxxx أو البريد"></label>${passField('pass','كلمة المرور')}<button class="primary">دخول</button></form><p class="muted">إن نسيت كلمة المرور اطلب من مدير العائلة إعادة تعيينها وإرسال المؤقتة واتساب.</p></section>`;bindEyes();
+ if(!m){app.innerHTML=`<section class="card"><h2>تسجيل الدخول</h2><p>الدخول لأفراد العائلة الذين أنشأ مدير العائلة حساباتهم فقط، ولا يوجد تسجيل عام.</p><form id="login"><label>رقم الجوال أو البريد الإلكتروني<input id="identifier" required autocomplete="username" placeholder="05xxxxxxxx أو البريد"></label>${passField('pass','كلمة المرور',true,'current-password')}<button class="primary">دخول</button></form><p class="muted">إن نسيت كلمة المرور اطلب من مدير العائلة إعادة تعيينها وإرسال المؤقتة واتساب.</p></section>`;bindEyes();
   $('#login').onsubmit=async e=>{e.preventDefault();const u=FamilyCore.findByLogin(state.members,$('#identifier').value);const hp=await hash($('#pass').value);if(!u||u.pass!==hp)return notice('رقم الجوال أو البريد أو كلمة المرور غير صحيحة. تحقق وحاول مرة أخرى.');sessionStorage.setItem(SESS,u.id);notice('مرحبًا '+displayName(u));render()};return}
- if(m.mustChangePassword){app.innerHTML=`<section class="card"><h2>غيّر كلمة المرور المؤقتة</h2><p>مرحبًا ${esc(displayName(m))}. كلمة المرور التي أرسلها مدير العائلة مؤقتة، ويجب تغييرها الآن إلى كلمة خاصة بك قبل دخول البوابة.</p><form id="changePass">${passField('currentPass','كلمة المرور المؤقتة الحالية')}${passField('newPass','كلمة المرور الجديدة')}${passField('newPass2','تأكيد كلمة المرور الجديدة')}<button class="primary">حفظ كلمة المرور الجديدة والدخول</button></form></section>`;bindEyes();
+ if(m.mustChangePassword){app.innerHTML=`<section class="card"><h2>غيّر كلمة المرور المؤقتة</h2><p>مرحبًا ${esc(displayName(m))}. كلمة المرور التي أرسلها مدير العائلة مؤقتة، ويجب تغييرها الآن إلى كلمة خاصة بك قبل دخول البوابة.</p><form id="changePass">${passField('currentPass','كلمة المرور المؤقتة الحالية',true,'current-password')}${passField('newPass','كلمة المرور الجديدة')}${passField('newPass2','تأكيد كلمة المرور الجديدة')}<button class="primary">حفظ كلمة المرور الجديدة والدخول</button></form></section>`;bindEyes();
   $('#changePass').onsubmit=async e=>{e.preventDefault();
   if(cloudMode()&&cloudUser){
    if($('#newPass').value.length<8)return notice('كلمة المرور الجديدة قصيرة. اجعلها 8 أحرف أو أكثر.');
@@ -437,7 +441,7 @@ function renderProfile(m){
  <form id="profileForm">
  <label>رقم الجوال<input id="pPhone" inputmode="tel" required autocomplete="tel" placeholder="05xxxxxxxx" value="${esc(m.phone||'')}"></label>
  <label>البريد الإلكتروني<input id="pEmail" type="email" required autocomplete="email" value="${esc(m.email||'')}"></label>
- ${passField('pCurrent','كلمة المرور الحالية (للتحقق)')}
+ ${passField('pCurrent','كلمة المرور الحالية (للتحقق)',true,'current-password')}
  ${passField('pNew','كلمة مرور جديدة (اتركها فارغة إن لم ترد تغييرها)',false)}
  ${passField('pNew2','تأكيد كلمة المرور الجديدة',false)}
  <button class="primary">حفظ تحديث بياناتي</button></form></section>`;bindEyes();

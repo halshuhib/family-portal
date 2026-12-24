@@ -1,7 +1,7 @@
 'use strict';
 const $=s=>document.querySelector(s), KEY='familyPortalV1', SESS='familyPortalSession';
 let state=load(), view='today', mailBox='inbox', pointsMonth='', lastTaskWhatsApp=null;
-function load(){try{const st=Object.assign(FamilyCore.emptyState(),JSON.parse(localStorage.getItem(KEY)||'{}'));st.messages=st.messages||[];st.salary=st.salary||null;st.requests=st.requests||[];st.expenses=st.expenses||[];st.budget=st.budget||{monthly:null,months:{}};st.wifeAllowance=st.wifeAllowance||{amount:null,period:'monthly'};st.wifeAllowanceMovements=st.wifeAllowanceMovements||[];st.wifeSupportRequests=st.wifeSupportRequests||[];st.reward=st.reward||{description:'',targetPoints:null};st.version='0.12.0';return st}catch{return FamilyCore.emptyState()}}
+function load(){try{const st=Object.assign(FamilyCore.emptyState(),JSON.parse(localStorage.getItem(KEY)||'{}'));st.messages=st.messages||[];st.salary=st.salary||null;st.requests=st.requests||[];st.expenses=st.expenses||[];st.budget=st.budget||{monthly:null,months:{}};st.wifeAllowance=st.wifeAllowance||{amount:null,period:'monthly'};st.wifeAllowanceMovements=st.wifeAllowanceMovements||[];st.wifeSupportRequests=st.wifeSupportRequests||[];st.reward=st.reward||{description:'',targetPoints:null};st.version='0.12.1';return st}catch{return FamilyCore.emptyState()}}
 function save(){localStorage.setItem(KEY,JSON.stringify(state));if(typeof queueCloudSync==='function')queueCloudSync()}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function uid(){return crypto.randomUUID?crypto.randomUUID():Date.now()+'-'+Math.random()}
@@ -11,7 +11,7 @@ function notice(t){const n=$('#notice');n.textContent=t;n.classList.remove('hidd
 function confirmBox(title,text){return new Promise(res=>{const m=$('#modal');$('#modalTitle').textContent=title;$('#modalText').textContent=text;m.classList.remove('hidden');$('#modalYes').onclick=()=>{m.classList.add('hidden');res(true)};$('#modalNo').onclick=()=>{m.classList.add('hidden');res(false)}})}
 function audit(action){state.audit.push({id:uid(),by:me()?.id||'setup',action,at:new Date().toISOString()})}
 
-// --- Firebase cloud sync (v0.12.0) ---
+// --- Firebase cloud sync (v0.12.1) ---
 let cloudUser=null,cloudFamilyId=null,cloudMe=null,cloudBootDone=false,cloudReady=false,cloudStatus='',cloudUnsub=null,lastSynced=null,syncQueue=Promise.resolve(),remoteParts={},remoteSingles={},remotePrivate={},pendingRemote=false,lastMigrationMessages=[];
 function cloudMode(){return typeof FamilyCloud!=='undefined'&&FamilyCloud.isConfigured()}
 function cloneState(x){return JSON.parse(JSON.stringify(x))}
@@ -22,7 +22,7 @@ function queueCloudSync(){
   .catch(err=>{console.error(err);notice('حُفظ التغيير على هذا الجهاز وتعذرت مزامنته الآن. تحقق من الاتصال وسيُعاد عند الحفظ التالي.');lastSynced=prev;});
 }
 function assembleRemote(){
- const next=FamilyCore.emptyState();next.version='0.12.0';
+ const next=FamilyCore.emptyState();next.version='0.12.1';
  const merge=key=>{const map=new Map();for(const [k,docs] of Object.entries(remoteParts)){if(k.startsWith(key+':'))for(const d of docs)map.set(d.id,d)}return[...map.values()]};
  next.members=merge('members').map(m=>({...m,birthDate:(remotePrivate[m.id]||{}).birthDate||'',pass:''}));
  for(const col of ['tasks','shopping','events','messages','requests','expenses','wifeAllowanceMovements','wifeSupportRequests','audit'])next[col]=merge(col);
@@ -146,7 +146,7 @@ function renderMigration(app){
  <form id="migrationForm">
  <label>بريد رب الأسرة المعتمد<input id="migEmail" type="email" required value="${esc(cloudUser?cloudUser.email:localOwner.email)}" ${cloudUser?'disabled':''}></label>
  ${cloudUser?'':passField('migPass','كلمة مرور حساب رب الأسرة السحابي')}
- ${others.map(m=>`<label>كلمة مرور مؤقتة لـ${esc(displayName(m))}<input id="migTemp-${esc(m.id)}" type="password" required autocomplete="new-password"></label>`).join('')}
+ ${others.map(m=>passField('migTemp-'+m.id,'كلمة مرور مؤقتة لـ'+esc(displayName(m)))).join('')}
  <label><input id="migBackupDone" type="checkbox" required> نزّلت النسخة الاحتياطية المحلية واحتفظت بها على جهازي</label>
  <button class="primary">ترحيل العائلة الآن</button></form>
  <div id="migrationOut">${lastMigrationMessages.map(x=>`<h4>رسالة واتساب لـ${esc(x.name)}</h4><textarea rows="6" readonly>${esc(x.text)}</textarea>`).join('')}</div>
@@ -205,8 +205,8 @@ function displayName(member){return FamilyCore.displayName(member,state.members)
 function memberName(id){const member=state.members.find(m=>m.id===id);return member?displayName(member):'--'}
 function todayStr(){return new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Riyadh'})}
 function dateLine(){$('#dateLine').textContent=FamilyCore.headerDateLine(new Date())}
-function passField(id,label,required=true){return `<div class="pass-wrap"><label>${label}<input id="${id}" type="password" autocomplete="new-password"${required?' required':''}></label><button type="button" data-eye="${id}" aria-label="إظهار كلمة المرور">عين</button></div>`}
-function bindEyes(){document.querySelectorAll('[data-eye]').forEach(b=>b.onclick=()=>{const i=document.getElementById(b.dataset.eye);i.type=i.type==='password'?'text':'password';b.textContent=i.type==='password'?'عين':'إخفاء'})}
+function passField(id,label,required=true){return `<div class="pass-wrap"><label>${label}<input id="${id}" type="password" autocomplete="new-password"${required?' required':''}></label><button type="button" class="eye-btn" data-eye="${id}" aria-label="إظهار كلمة المرور" title="إظهار كلمة المرور">👁️</button></div>`}
+function bindEyes(){document.querySelectorAll('[data-eye]').forEach(b=>b.onclick=()=>{const i=document.getElementById(b.dataset.eye);i.type=i.type==='password'?'text':'password';b.textContent='👁️';const show=i.type==='password';b.setAttribute('aria-label',show?'إظهار كلمة المرور':'إخفاء كلمة المرور');b.title=show?'إظهار كلمة المرور':'إخفاء كلمة المرور'})}
 function render(){
  dateLine(); const m=me(), app=$('#app');
  if(cloudMode()){

@@ -2,7 +2,7 @@
 const FamilyCore=(()=>{
  const ROLES={owner:'مدير العائلة',wife:'الزوجة — شريكة إدارة البيت',son:'الابن',daughter:'الابنة'};
  const DEFAULT_SETTINGS={wifePartner:true,wifeSections:{tasks:true,shopping:true,events:true},childCanAddShopping:true,childCanAddTask:true,childSeesFamilyEvents:true};
- function emptyState(){return{version:'0.12.5',members:[],salary:null,tasks:[],shopping:[],events:[],messages:[],requests:[],expenses:[],budget:{monthly:null,months:{}},wifeAllowance:{amount:null,period:'monthly'},wifeAllowanceMovements:[],wifeSupportRequests:[],reward:{description:'',targetPoints:null},settings:structuredClone(DEFAULT_SETTINGS),audit:[]};}
+ function emptyState(){return{version:'0.12.6',members:[],salary:null,tasks:[],shopping:[],events:[],messages:[],requests:[],expenses:[],budget:{monthly:null,months:{}},wifeAllowance:{amount:null,period:'monthly'},wifeAllowanceMovements:[],wifeSupportRequests:[],reward:{description:'',targetPoints:null},settings:structuredClone(DEFAULT_SETTINGS),audit:[]};}
  function isParent(m){return m&&(m.role==='owner'||m.role==='wife');}
  function can(m,action,settings=DEFAULT_SETTINGS){
   if(!m)return false; if(m.role==='owner')return true;
@@ -14,7 +14,7 @@ const FamilyCore=(()=>{
  }
  function visibleTask(m,t,settings){return !!m&&!t.archived&&(isParent(m)&&can(m,'tasks.view',settings)||t.assigneeId===m.id||t.createdBy===m.id);}
  function visibleEvent(m,e,settings){return !!m&&!e.archived&&(e.scope==='family'&&can(m,'events.view',settings)||e.scope==='parents'&&isParent(m)||e.ownerId===m.id);}
- function normalizePhone(v){let d=String(v||'').replace(/\D/g,'');if(d.startsWith('00966'))d=d.slice(2);if(d.startsWith('966'))d='0'+d.slice(3);return d;}
+ function normalizePhone(v){let d=String(v||'').replace(/[٠-٩]/g,c=>'٠١٢٣٤٥٦٧٨٩'.indexOf(c)).replace(/[۰-۹]/g,c=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(c)).replace(/\D/g,'');if(d.startsWith('00966'))d=d.slice(2);if(d.startsWith('966'))d='0'+d.slice(3);return d;}
  function normalizeEmail(v){return String(v||'').trim().toLowerCase();}
  function validPhone(v){return /^05\d{8}$/.test(normalizePhone(v));}
  function validEmail(v){return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizeEmail(v));}
@@ -248,7 +248,7 @@ const FamilyCore=(()=>{
  function localBackupJson(state,now=Date.now()){
   // Full local backup for the head of family's own device only: it contains
   // password hashes, so it is downloaded locally and never uploaded anywhere.
-  return JSON.stringify({kind:'family-portal-family-backup',scope:'family',version:'0.12.5',
+  return JSON.stringify({kind:'family-portal-family-backup',scope:'family',version:'0.12.6',
    exportedAt:new Date(now).toISOString(),app:'family-portal',state},null,2);
  }
  function parseLocalBackup(input){
@@ -266,7 +266,7 @@ const FamilyCore=(()=>{
   st.wifeAllowance=st.wifeAllowance||{amount:null,period:'monthly'};
   st.reward=st.reward||{description:'',targetPoints:null};
   st.settings={...structuredClone(DEFAULT_SETTINGS),...(st.settings||{})};
-  st.version='0.12.5';
+  st.version='0.12.6';
   return{exportedAt:obj.exportedAt||null,state:st};
  }
  // إعادة ضبط بيانات العائلة لرب الأسرة: تبقى حسابات الأفراد والصلاحيات للدخول،
@@ -277,7 +277,7 @@ const FamilyCore=(()=>{
   next.expenses=[];next.salary=null;next.budget={monthly:null,months:{}};
   next.wifeAllowance={amount:null,period:'monthly'};next.wifeAllowanceMovements=[];
   next.wifeSupportRequests=[];next.reward={description:'',targetPoints:null};next.audit=[];
-  next.version='0.12.5';return next;
+  next.version='0.12.6';return next;
  }
  return{ROLES,DEFAULT_SETTINGS,AGE_BANDS,emptyState,buildCloudMigration,localBackupJson,parseLocalBackup,resetFamilyState,isParent,isChild,can,visibleTask,visibleEvent,duplicateShopping,todayItems,normalizePhone,normalizeEmail,validPhone,validEmail,findByLogin,duplicateMember,normalizeName,ownerMember,isChildRole,childFirstName,displayName,memberNameForRole,validateMemberName,canOwnerCorrectMember,validateMemberCorrection,applyMemberCorrection,validateContactUpdate,applyContactUpdate,canUpdateOwnContact,canOwnerUpdateContact,validNewPassword,whatsappMessage,canMail,mailRecipients,visibleMail,unreadMail,validBirthDate,ageFromBirthDate,formatAge,canSeeBirthDate,upcomingBirthdays,canSeeSalary,salaryDateForMonth,nextSalaryDate,salaryCountdown,salaryTotals,ageBand,canAssignTask,canClaimTask,canApproveTask,monthKeyOf,taskPointsInMonth,approvedTasksInMonth,pointsMonths,rewardAchieved,validRequest,visibleRequest,canDecideRequest,canPurchaseRequest,budgetForMonth,budgetSummary,fundingSourceForApprover,requestFundingSource,expenseFundingSource,fundingSourceLabel,canSetWifeAllowance,validWifeAllowance,allowancePeriod,wifeAllowanceSummary,WIFE_MOVEMENT_LABELS,validMoneyAmount,canRecordWifeSpend,canRequestWifeSupport,canDecideWifeSupport,canTopUpWifeAllowance,validWifeSupportRequest,wifeSupportSummary,canReturnWifeSupport,validWifeSupportReturn,validWifeSpend,wifeAllowanceLedger,whatsappPhone,taskWhatsappMessage,whatsappLink,taskAssignmentMail,activeAssignedTasks,taskDueAlerts,headerDateLine};
 })();

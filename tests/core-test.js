@@ -67,7 +67,7 @@ assert.equal(C.salaryTotals(null,'2026-12'),null);
 assert.equal(C.salaryTotals({basic:null,transportAllowance:null,allowances:null,natureAllowance:null,extras:{}},'2026-12').netSalary,null);
 assert.equal(C.salaryTotals({basic:null,transportAllowance:null,allowances:null,natureAllowance:null,extras:{}},'2026-12').grossSalary,null);
 // v0.4.0: child requests, budget, age-banded tasks, monthly points
-assert.equal(C.emptyState().version,'0.12.5');
+assert.equal(C.emptyState().version,'0.12.6');
 assert.equal(C.ageBand('2021-06-01','2026-12-23').id,'under6');
 assert.equal(C.ageBand('2018-06-01','2026-12-23').id,'6to9');
 assert.equal(C.ageBand('2014-06-01','2026-12-23').id,'10to12');
@@ -333,4 +333,10 @@ assert.equal(bkReset.budget.monthly,null); // 9 reset clears budget
 assert.ok(appSrc.includes('أخذ نسخة احتياطية')&&appSrc.includes('استعادة النسخة')&&appSrc.includes('إعادة ضبط البيانات')); // 10 three buttons in owner settings
 assert.ok(appSrc.includes('تحذير استعادة نسخة عائلتك')&&appSrc.includes('تحذير إعادة ضبط بيانات عائلتك')); // 11 warnings before restore/reset
 assert.ok(appSrc.includes('cloudActive()')); // 12 cloud restore/reset explicitly guarded
-console.log('family-portal core tests: 266/266 passed');
+// --- v0.12.6: clear owner/head entry, Arabic digits, local pass preserved ---
+assert.equal(C.normalizePhone('٠٥٠٠٠٠٠٠٠١'),'0500000001'); // 1 Arabic-Indic digits in mobile
+assert.equal(C.findByLogin(bkState.members,'٠٥٠٠٠٠٠٠٠١').id,'o1'); // 2 login by Arabic-digit mobile
+assert.ok(appSrc.includes('من أين أدخل؟ — أنت مدير النظام ورب الأسرة معًا')); // 3 one-account guide
+assert.ok(appSrc.includes('localPass(m)')); // 4 cloud sync preserves local password hash
+assert.ok(appSrc.includes('كلمة المرور المحلية غير محفوظة')); // 5 explicit state if local pass missing
+console.log('family-portal core tests: 271/271 passed');

@@ -67,7 +67,7 @@ assert.equal(C.salaryTotals(null,'2026-12'),null);
 assert.equal(C.salaryTotals({basic:null,transportAllowance:null,allowances:null,natureAllowance:null,extras:{}},'2026-12').netSalary,null);
 assert.equal(C.salaryTotals({basic:null,transportAllowance:null,allowances:null,natureAllowance:null,extras:{}},'2026-12').grossSalary,null);
 // v0.4.0: child requests, budget, age-banded tasks, monthly points
-assert.equal(C.emptyState().version,'0.12.2');
+assert.equal(C.emptyState().version,'0.12.3');
 assert.equal(C.ageBand('2021-06-01','2026-12-23').id,'under6');
 assert.equal(C.ageBand('2018-06-01','2026-12-23').id,'6to9');
 assert.equal(C.ageBand('2014-06-01','2026-12-23').id,'10to12');
@@ -310,4 +310,8 @@ assert.ok(hd.includes('هـ')&&hd.includes(' م')); // 5 both eras labelled
 assert.equal(new Intl.DateTimeFormat('ar-SA-u-ca-gregory').resolvedOptions().calendar,'gregory'); // 6 Gregorian pinned explicitly for iPhone Safari
 assert.equal(new Intl.DateTimeFormat('ar-SA-u-ca-islamic-umalqura').resolvedOptions().calendar,'islamic-umalqura'); // 7 Hijri pinned explicitly
 assert.equal(C.headerDateLine('not-a-date'),'--'); // 8 invalid date is explicit, never fake
-console.log('family-portal core tests: 251/251 passed');
+const appSrc=require('fs').readFileSync(__dirname+'/../assets/app.js','utf8');
+assert.ok(appSrc.includes('الدخول المحلي على هذا الجهاز')); // local head entry not blocked by cloud approval
+assert.ok(appSrc.includes('cloudMode()&&!useLocal')); // local mode bypasses cloud gate, local password still checked below
+assert.ok(appSrc.includes('sendPasswordReset')); // cloud password recovery by email link
+console.log('family-portal core tests: 254/254 passed');

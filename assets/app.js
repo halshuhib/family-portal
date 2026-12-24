@@ -1,7 +1,7 @@
 'use strict';
 const $=s=>document.querySelector(s), KEY='familyPortalV1', SESS='familyPortalSession';
 let state=load(), view='today', mailBox='inbox', pointsMonth='', lastTaskWhatsApp=null;
-function load(){try{const st=Object.assign(FamilyCore.emptyState(),JSON.parse(localStorage.getItem(KEY)||'{}'));st.messages=st.messages||[];st.salary=st.salary||null;st.requests=st.requests||[];st.expenses=st.expenses||[];st.budget=st.budget||{monthly:null,months:{}};st.wifeAllowance=st.wifeAllowance||{amount:null,period:'monthly'};st.wifeAllowanceMovements=st.wifeAllowanceMovements||[];st.wifeSupportRequests=st.wifeSupportRequests||[];st.reward=st.reward||{description:'',targetPoints:null};st.version='0.12.2';return st}catch{return FamilyCore.emptyState()}}
+function load(){try{const st=Object.assign(FamilyCore.emptyState(),JSON.parse(localStorage.getItem(KEY)||'{}'));st.messages=st.messages||[];st.salary=st.salary||null;st.requests=st.requests||[];st.expenses=st.expenses||[];st.budget=st.budget||{monthly:null,months:{}};st.wifeAllowance=st.wifeAllowance||{amount:null,period:'monthly'};st.wifeAllowanceMovements=st.wifeAllowanceMovements||[];st.wifeSupportRequests=st.wifeSupportRequests||[];st.reward=st.reward||{description:'',targetPoints:null};st.version='0.12.3';return st}catch{return FamilyCore.emptyState()}}
 function save(){localStorage.setItem(KEY,JSON.stringify(state));if(typeof queueCloudSync==='function')queueCloudSync()}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function uid(){return crypto.randomUUID?crypto.randomUUID():Date.now()+'-'+Math.random()}
@@ -11,7 +11,8 @@ function notice(t){const n=$('#notice');n.textContent=t;n.classList.remove('hidd
 function confirmBox(title,text){return new Promise(res=>{const m=$('#modal');$('#modalTitle').textContent=title;$('#modalText').textContent=text;m.classList.remove('hidden');$('#modalYes').onclick=()=>{m.classList.add('hidden');res(true)};$('#modalNo').onclick=()=>{m.classList.add('hidden');res(false)}})}
 function audit(action){state.audit.push({id:uid(),by:me()?.id||'setup',action,at:new Date().toISOString()})}
 
-// --- Firebase cloud sync (v0.12.2) ---
+// --- Firebase cloud sync (v0.12.3) ---
+let useLocal=false;
 let cloudUser=null,cloudFamilyId=null,cloudMe=null,cloudBootDone=false,cloudReady=false,cloudStatus='',cloudUnsub=null,lastSynced=null,syncQueue=Promise.resolve(),remoteParts={},remoteSingles={},remotePrivate={},pendingRemote=false,lastMigrationMessages=[];
 function cloudMode(){return typeof FamilyCloud!=='undefined'&&FamilyCloud.isConfigured()}
 function cloneState(x){return JSON.parse(JSON.stringify(x))}
@@ -22,7 +23,7 @@ function queueCloudSync(){
   .catch(err=>{console.error(err);notice('حُفظ التغيير على هذا الجهاز وتعذرت مزامنته الآن. تحقق من الاتصال وسيُعاد عند الحفظ التالي.');lastSynced=prev;});
 }
 function assembleRemote(){
- const next=FamilyCore.emptyState();next.version='0.12.2';
+ const next=FamilyCore.emptyState();next.version='0.12.3';
  const merge=key=>{const map=new Map();for(const [k,docs] of Object.entries(remoteParts)){if(k.startsWith(key+':'))for(const d of docs)map.set(d.id,d)}return[...map.values()]};
  next.members=merge('members').map(m=>({...m,birthDate:(remotePrivate[m.id]||{}).birthDate||'',pass:''}));
  for(const col of ['tasks','shopping','events','messages','requests','expenses','wifeAllowanceMovements','wifeSupportRequests','audit'])next[col]=merge(col);
@@ -93,16 +94,24 @@ function downloadLocalBackup(){
  const a=document.createElement('a');a.href=URL.createObjectURL(blob);
  a.download='family-portal-local-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
 }
+function localFallbackCard(){
+ const localOwner=state.members.find(m=>m.role==='owner');
+ if(!localOwner)return '';
+ return `<section class="card"><h3>الدخول المحلي على هذا الجهاز</h3><p>وجدنا حساب رب الأسرة وعائلته محليًا على هذا الجهاز (${state.members.length} فرد). ادخل به الآن برقم جوالك أو بريدك وكلمة مرورك المحلية، دون انتظار اعتماد السحابة. هذا الدخول لهذا الجهاز فقط ولا يزامن الجوال.</p><button id="localEntry" class="primary">دخول محلي كرب أسرة على هذا الجهاز</button></section>`;
+}
+function bindLocalEntry(){const b=$('#localEntry');if(b)b.onclick=()=>{useLocal=true;view='today';render()}}
 function renderCloudLogin(app){
  const localOwner=state.members.find(m=>m.role==='owner');
  app.innerHTML=`<section class="card"><h2>تسجيل الدخول</h2>
  <p>بوابة مغلقة لعائلتك فقط، وبياناتها متزامنة بين الكمبيوتر والجوال. الدخول برقم الجوال أو البريد وكلمة المرور، ولا يوجد تسجيل عام للأفراد.</p>
  <form id="cloudLogin"><label>رقم الجوال أو البريد الإلكتروني<input id="identifier" required autocomplete="username" placeholder="05xxxxxxxx أو البريد"></label>${passField('pass','كلمة المرور')}<button class="primary">دخول</button></form>
- <p class="muted">إن نسيت كلمة المرور اطلب من رب الأسرة إرسال رابط استعادة إلى بريدك.</p></section>
+ <p class="muted">إن نسيت كلمة المرور السحابية اكتب بريدك أعلاه واضغط زر الاستعادة؛ يصلك رابط واحد تضع منه كلمة جديدة بنفسك، ولا تطلب رابطًا ثانيًا قبل فتحه لأن الجديد يلغي السابق.</p><button id="cloudReset" type="button">نسيت كلمة المرور — أرسل رابط استعادة لبريدي</button></section>
+ ${localFallbackCard()}
  ${localOwner?`<section class="card"><h3>ترحيل بيانات هذا الجهاز</h3><p>وجدنا عائلة محلية على هذا الجهاز (${state.members.length} فرد). رحّلها مرة واحدة من الكمبيوتر الذي فيه البيانات، دون حذف النسخة المحلية.</p><button id="startMigration" class="primary">بدء ترحيل بيانات هذا الجهاز</button></section>`:''}
- <section class="card"><h3>حساب رب الأسرة لأول مرة</h3><p class="muted">ينشئ رب الأسرة حسابه ببريده المعتمد، ثم يُسجَّل مديرًا للنظام من وحدة تحكم Firebase قبل إنشاء العائلة. أفراد العائلة لا يسجلون أنفسهم؛ ينشئ رب الأسرة حساباتهم.</p>
+ <section class="card"><h3>حساب رب الأسرة لأول مرة</h3><p class="muted">إن أنشأت هذا الحساب من قبل فلا تنشئه ثانية؛ ادخل من نموذج تسجيل الدخول أعلاه. ينشئ رب الأسرة حسابه ببريده المعتمد مرة واحدة، ثم يُسجَّل مديرًا للنظام من وحدة تحكم Firebase قبل إنشاء العائلة؛ وقبل هذا التسجيل تظهر شاشة انتظار الاعتماد وهي ليست خطأ في كلمة المرور. أفراد العائلة لا يسجلون أنفسهم؛ ينشئ رب الأسرة حساباتهم.</p>
  <form id="ownerSignup"><label>بريد رب الأسرة المعتمد<input id="ownerEmail" type="email" required autocomplete="email"></label>${passField('ownerPass','كلمة المرور')}<button class="primary">إنشاء حساب رب الأسرة</button></form></section>`;
- bindEyes();
+ bindEyes();bindLocalEntry();
+ $('#cloudReset').onclick=async()=>{const id=$('#identifier').value.trim();if(!id.includes('@'))return notice('اكتب بريدك الإلكتروني في حقل الدخول أولًا ثم اضغط زر الاستعادة.');try{await FamilyCloud.sendPasswordReset(id);notice('أُرسل رابط استعادة واحد إلى بريدك. افتحه وضع كلمة مرور جديدة بنفسك، ولا تطلب رابطًا آخر قبل فتحه.')}catch(err){notice(cloudErrorText(err))}};
  $('#cloudLogin').onsubmit=async e=>{e.preventDefault();try{await FamilyCloud.signIn($('#identifier').value,$('#pass').value)}catch(err){notice(cloudErrorText(err))}};
  const mig=$('#startMigration');if(mig)mig.onclick=()=>{view='migrate';render()};
  $('#ownerSignup').onsubmit=async e=>{e.preventDefault();if($('#ownerPass').value.length<8)return notice('كلمة المرور قصيرة. اجعلها 8 أحرف أو أكثر.');try{await FamilyCloud.signUpOwner($('#ownerEmail').value,$('#ownerPass').value)}catch(err){notice(cloudErrorText(err))}};
@@ -112,7 +121,7 @@ function renderCloudWaiting(app){
  <p>${cloudStatus==='error'?'تعذر الوصول إلى Firebase الآن. قد تكون قواعد العزل لم تُنشر بعد، أو الاتصال متعذرًا.':'حسابك أُنشئ، لكن إنشاء العائلة لا يفتح إلا بعد تسجيل هذا الحساب مديرًا للنظام في Firebase. أفراد العائلة يدخلون بالحسابات التي ينشئها رب الأسرة لهم.'}</p>
  <p>البريد: <strong>${esc(cloudUser.email||'--')}</strong></p>
  <p>معرّف الحساب لتسجيل مدير النظام: <strong dir="ltr">${esc(cloudUser.uid)}</strong></p>
- <div class="row"><button id="cloudRefresh" class="primary">تحديث الحالة</button><button id="cloudLogout">تسجيل الخروج</button></div></section>`;
+ <div class="row"><button id="cloudRefresh" class="primary">تحديث الحالة</button><button id="cloudLogout">تسجيل الخروج</button></div></section>${localFallbackCard()}`;bindLocalEntry();
  $('#cloudRefresh').onclick=()=>handleCloudUser(cloudUser);
  $('#cloudLogout').onclick=async()=>{await FamilyCloud.signOut()};
 }
@@ -209,7 +218,7 @@ function passField(id,label,required=true){return `<div class="pass-wrap"><label
 function bindEyes(){document.querySelectorAll('[data-eye]').forEach(b=>b.onclick=()=>{const i=document.getElementById(b.dataset.eye);i.type=i.type==='password'?'text':'password';b.textContent='👁️';const show=i.type==='password';b.setAttribute('aria-label',show?'إظهار كلمة المرور':'إخفاء كلمة المرور');b.title=show?'إظهار كلمة المرور':'إخفاء كلمة المرور'})}
 function render(){
  dateLine(); const m=me(), app=$('#app');
- if(cloudMode()){
+ if(cloudMode()&&!useLocal){
   if(!cloudBootDone){app.innerHTML='<section class="card"><h2>بوابة عائلتنا</h2><p>جارٍ التحقق من تسجيل الدخول والمزامنة…</p></section>';return}
   if(view==='migrate'&&!cloudFamilyId){renderMigration(app);return}
   if(!cloudUser){renderCloudLogin(app);return}
@@ -236,7 +245,7 @@ function render(){
  const tabs=[['today','لوحة اليوم'],['tasks','مهام الأبناء والمشاوير'+(myTaskAlerts?' ('+myTaskAlerts+' تنبيه)':'')],['requests','طلبات الأبناء'+(pendingReq?' ('+pendingReq+' بانتظار الاعتماد)':'')],['points','النقاط والمكافآت'],['shopping','مقاضي وطلبات'],['events','مواعيد وتذكيرات'],['profile','بياناتي'],['mail','البريد الداخلي'+(FamilyCore.unreadMail(m,state.messages)?' ('+FamilyCore.unreadMail(m,state.messages)+' غير مقروء)':'')],['archive','المؤرشف']];if(m.role==='owner')tabs.push(['salary','راتبي'],['settings','إعدادات العائلة']);
  app.innerHTML=`<section class="card"><h2>مرحبًا: ${esc(displayName(m))}</h2><p><span class="badge">${esc(FamilyCore.ROLES[m.role])}</span>${m.birthDate?` <span class="badge">عمرك: ${esc(FamilyCore.formatAge(m.birthDate,todayStr()))}</span>`:''}</p><nav>${tabs.map(t=>`<button data-view="${t[0]}" class="${view===t[0]?'active':''}">${t[1]}</button>`).join('')}<button id="logout">تسجيل الخروج</button></nav></section><div id="body"></div>`;
  document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{view=b.dataset.view;render()});
- $('#logout').onclick=async()=>{if(await confirmBox('تسجيل الخروج','هل تريد تسجيل الخروج من بوابة العائلة؟')){sessionStorage.removeItem(SESS);if(cloudMode()&&cloudUser)await FamilyCloud.signOut();else render()}};
+ $('#logout').onclick=async()=>{if(await confirmBox('تسجيل الخروج','هل تريد تسجيل الخروج من بوابة العائلة؟')){sessionStorage.removeItem(SESS);if(!useLocal&&cloudMode()&&cloudUser)await FamilyCloud.signOut();else render()}};
  if(view==='salary'&&m.role!=='owner')view='today';
  ({today:renderToday,tasks:renderTasks,requests:renderRequests,points:renderPoints,shopping:renderShopping,events:renderEvents,mail:renderMail,profile:renderProfile,archive:renderArchive,salary:renderSalary,settings:renderSettings}[view]||renderToday)(m);
 }

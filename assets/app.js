@@ -1,7 +1,7 @@
 'use strict';
 const $=s=>document.querySelector(s), KEY='familyPortalV1', SESS='familyPortalSession';
 let state=load(), view='today', mailBox='inbox', pointsMonth='', lastTaskWhatsApp=null;
-function load(){try{const st=Object.assign(FamilyCore.emptyState(),JSON.parse(localStorage.getItem(KEY)||'{}'));st.messages=st.messages||[];st.salary=st.salary||null;st.requests=st.requests||[];st.expenses=st.expenses||[];st.budget=st.budget||{monthly:null,months:{}};st.wifeAllowance=st.wifeAllowance||{amount:null,period:'monthly'};st.wifeAllowanceMovements=st.wifeAllowanceMovements||[];st.wifeSupportRequests=st.wifeSupportRequests||[];st.reward=st.reward||{description:'',targetPoints:null};st.version='0.12.7';return st}catch{return FamilyCore.emptyState()}}
+function load(){try{const st=Object.assign(FamilyCore.emptyState(),JSON.parse(localStorage.getItem(KEY)||'{}'));st.messages=st.messages||[];st.salary=st.salary||null;st.requests=st.requests||[];st.expenses=st.expenses||[];st.budget=st.budget||{monthly:null,months:{}};st.wifeAllowance=st.wifeAllowance||{amount:null,period:'monthly'};st.wifeAllowanceMovements=st.wifeAllowanceMovements||[];st.wifeSupportRequests=st.wifeSupportRequests||[];st.reward=st.reward||{description:'',targetPoints:null};st.version='0.12.8';return st}catch{return FamilyCore.emptyState()}}
 function save(){localStorage.setItem(KEY,JSON.stringify(state));if(typeof queueCloudSync==='function')queueCloudSync()}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function uid(){return crypto.randomUUID?crypto.randomUUID():Date.now()+'-'+Math.random()}
@@ -11,7 +11,7 @@ function notice(t){const n=$('#notice');n.textContent=t;n.classList.remove('hidd
 function confirmBox(title,text){return new Promise(res=>{const m=$('#modal');$('#modalTitle').textContent=title;$('#modalText').textContent=text;m.classList.remove('hidden');$('#modalYes').onclick=()=>{m.classList.add('hidden');res(true)};$('#modalNo').onclick=()=>{m.classList.add('hidden');res(false)}})}
 function audit(action){state.audit.push({id:uid(),by:me()?.id||'setup',action,at:new Date().toISOString()})}
 
-// --- Firebase cloud sync (v0.12.7) ---
+// --- Firebase cloud sync (v0.12.8) ---
 let useLocal=false;
 let cloudUser=null,cloudFamilyId=null,cloudMe=null,cloudBootDone=false,cloudReady=false,cloudStatus='',cloudUnsub=null,lastSynced=null,syncQueue=Promise.resolve(),remoteParts={},remoteSingles={},remotePrivate={},pendingRemote=false,lastMigrationMessages=[];
 function cloudMode(){return typeof FamilyCloud!=='undefined'&&FamilyCloud.isConfigured()}
@@ -23,7 +23,7 @@ function queueCloudSync(){
   .catch(err=>{console.error(err);notice('حُفظ التغيير على هذا الجهاز وتعذرت مزامنته الآن. تحقق من الاتصال وسيُعاد عند الحفظ التالي.');lastSynced=prev;});
 }
 function assembleRemote(){
- const next=FamilyCore.emptyState();next.version='0.12.7';
+ const next=FamilyCore.emptyState();next.version='0.12.8';
  const merge=key=>{const map=new Map();for(const [k,docs] of Object.entries(remoteParts)){if(k.startsWith(key+':'))for(const d of docs)map.set(d.id,d)}return[...map.values()]};
  // لا تمسح المزامنة كلمة المرور المحلية: تُحفظ تجزئتها مطابقة بالبريد أو الجوال
  // حتى يبقى الدخول المحلي على هذا الجهاز ممكنًا بعد أي مزامنة سحابية.
@@ -68,19 +68,36 @@ function startCloudSubscription(){
   render();
  });
 }
-async function handleCloudUser(user){
+let waitingPoll=null;
+async function handleCloudUser(user,forceServer){
  cloudUser=user;cloudBootDone=true;
  if(!user){cloudFamilyId=null;cloudMe=null;cloudStatus='';if(cloudUnsub)cloudUnsub();cloudUnsub=null;render();return}
  try{
-  const familyId=await FamilyCloud.familyIdFor(user.uid);
+  const familyId=await FamilyCloud.familyIdFor(user.uid,forceServer);
   if(familyId){
    const member=await FamilyCloud.memberDoc(familyId,user.uid);
-   if(!member){cloudStatus='not-linked';render();return}
-   cloudFamilyId=familyId;cloudMe=member;cloudStatus='';startCloudSubscription();render();return;
+   if(!member){cloudStatus='not-linked';render();return cloudStatus}
+   cloudFamilyId=familyId;cloudMe=member;cloudStatus='';startCloudSubscription();render();return 'family';
   }
-  cloudStatus=await FamilyCloud.isSystemOwner(user.uid)?'owner-setup':'waiting-approval';
-  render();
- }catch(err){console.error(err);cloudStatus='error';render()}
+  cloudStatus=await FamilyCloud.isSystemOwner(user.uid,forceServer)?'owner-setup':'waiting-approval';
+  render();return cloudStatus;
+ }catch(err){console.error(err);cloudStatus='error';render();return cloudStatus}
+}
+// زر تحديث الحالة: مؤشر عمل ظاهر ونتيجة صريحة وقراءة من الخادم مباشرة،
+// فلا يبدو الزر ميتًا إن بقيت الحالة كما هي.
+async function refreshCloudStatus(btn){
+ if(!cloudUser)return;
+ const old=btn?btn.textContent:'';
+ if(btn){btn.disabled=true;btn.textContent='جارٍ التحقق من الاعتماد…'}
+ try{
+  const st=await Promise.race([handleCloudUser(cloudUser,true),
+   new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')),15000))]);
+  if(st==='owner-setup')notice('تم الاعتماد. أكمل إعداد بوابة عائلتك الآن.');
+  else if(st==='family')notice('أنت داخل بوابة عائلتك.');
+  else if(st==='waiting-approval')notice('لم يظهر الاعتماد بعد. تحقق أن تسجيل مدير النظام اكتمل في Firebase ثم اضغط تحديث الحالة مرة أخرى.');
+  else notice('تعذر التحقق الآن. تحقق من الاتصال واضغط تحديث الحالة مرة أخرى.');
+ }catch(e){notice('تعذر التحقق الآن. تحقق من الاتصال واضغط تحديث الحالة مرة أخرى.')}
+ finally{if(btn&&document.body.contains(btn)){btn.disabled=false;btn.textContent=old}}
 }
 function cloudErrorText(err){
  const code=String(err&&err.code||err&&err.message||'');
@@ -157,9 +174,12 @@ function renderCloudWaiting(app){
  <p>${cloudStatus==='error'?'تعذر الوصول إلى Firebase الآن. قد تكون قواعد العزل لم تُنشر بعد، أو الاتصال متعذرًا.':'حسابك أُنشئ، لكن إنشاء العائلة لا يفتح إلا بعد تسجيل هذا الحساب مديرًا للنظام في Firebase. أفراد العائلة يدخلون بالحسابات التي ينشئها رب الأسرة لهم.'}</p>
  <p>البريد: <strong>${esc(cloudUser.email||'--')}</strong></p>
  <p>معرّف الحساب لتسجيل مدير النظام: <strong dir="ltr">${esc(cloudUser.uid)}</strong></p>
- <div class="row"><button id="cloudRefresh" class="primary">تحديث الحالة</button><button id="cloudLogout">تسجيل الخروج</button></div></section>${localFallbackCard()}`;bindLocalEntry();
- $('#cloudRefresh').onclick=()=>handleCloudUser(cloudUser);
- $('#cloudLogout').onclick=async()=>{await FamilyCloud.signOut()};
+ <p><b>أنت مسجل دخولك أصلًا، ولا تحتاج كلمة مرور مرة أخرى.</b> بعد تسجيل حسابك مديرًا للنظام ونشر قواعد العزل في Firebase اضغط «تحديث الحالة»؛ ستتحول هذه الشاشة مباشرة إلى ${state.members.some(m=>m.role==='owner')?'«ترحيل بيانات هذا الجهاز» لنقل عائلتك المحلية إلى السحابة':'«إعداد بوابة العائلة» لإدخال اسمك وجوالك وتاريخ ميلادك مرة واحدة ثم إنشاء بوابة عائلتك'}. وتعيد البوابة التحقق تلقائيًا كل ١٥ ثانية ما دمت في هذه الشاشة.</p>
+ <div class="row"><button id="cloudRefresh" type="button" class="primary">تحديث الحالة</button><button id="cloudLogout" type="button">تسجيل الخروج</button></div></section>${localFallbackCard()}`;bindLocalEntry();
+ $('#cloudRefresh').onclick=e=>refreshCloudStatus(e.currentTarget);
+ $('#cloudLogout').onclick=async e=>{const b=e.currentTarget;b.disabled=true;b.textContent='جارٍ تسجيل الخروج…';try{await FamilyCloud.signOut()}catch(err){b.disabled=false;b.textContent='تسجيل الخروج';notice(cloudErrorText(err))}};
+ clearTimeout(waitingPoll);
+ waitingPoll=setTimeout(()=>{if(cloudUser&&['waiting-approval','error','not-linked'].includes(cloudStatus))handleCloudUser(cloudUser,true)},15000);
 }
 function renderOwnerSetup(app){
  const localOwner=state.members.find(m=>m.role==='owner');
@@ -590,7 +610,14 @@ function renderSettings(m){if(m.role!=='owner')return;const s=state.settings;
   }
   const temp=$('#rPass').value;if(temp.length<8)return notice('كلمة المرور المؤقتة قصيرة. اجعلها 8 أحرف أو أكثر.');if(!await confirmBox('إعادة تعيين كلمة مرور','ستتوقف كلمة مرور '+displayName(u)+' الحالية فورًا وتلزمه المؤقتة الجديدة عند الدخول. هل تؤكد؟'))return;u.pass=await hash(temp);u.mustChangePassword=true;audit('إعادة تعيين كلمة مرور فرد');save();lastWhatsAppMessage=FamilyCore.whatsappMessage(u,temp,location.href,state.members);notice('أُعيد تعيين كلمة مرور '+displayName(u)+'. انسخ رسالة واتساب وأرسلها له.');render()};
  $('#perms').onsubmit=async e=>{e.preventDefault();if(!await confirmBox('تعديل الصلاحيات','ستتغير صلاحيات زوجتك وأبنائك فورًا. هل تؤكد؟'))return;s.wifePartner=$('#wifePartner').checked;s.childCanAddShopping=$('#childShopping').checked;s.childSeesFamilyEvents=$('#childEvents').checked;audit('تعديل الصلاحيات');save();notice('حُفظت الصلاحيات.');render()}}
-const homeBtn=$('#homeBtn');if(homeBtn)homeBtn.onclick=()=>{view='today';if(location.hash)history.replaceState(null,'',location.pathname+location.search);render();window.scrollTo({top:0,behavior:'smooth'})};
+const homeBtn=$('#homeBtn');if(homeBtn)homeBtn.onclick=async e=>{
+ view='today';if(location.hash)history.replaceState(null,'',location.pathname+location.search);
+ window.scrollTo({top:0,behavior:'smooth'});
+ // في شاشة انتظار الاعتماد «الرئيسية» هي هذه الشاشة نفسها: أعد التحقق من
+ // الاعتماد من الخادم وأظهر النتيجة، بدل إعادة رسم الشاشة نفسها بصمت.
+ if(cloudMode()&&!useLocal&&cloudUser&&['waiting-approval','error','not-linked'].includes(cloudStatus)){await refreshCloudStatus(e.currentTarget);return}
+ if(cloudMode()&&!useLocal&&!cloudUser){render();notice('هذه الصفحة الرئيسية. ادخل من نموذج تسجيل الدخول ببريدك المعتمد وكلمة مرورك السحابية.');return}
+ render();notice('أنت في الصفحة الرئيسية — لوحة اليوم.')};
 const theme=$('#theme');theme.value=localStorage.getItem('familyPortalTheme')||'sky';document.body.dataset.theme=theme.value;theme.onchange=()=>{document.body.dataset.theme=theme.value;localStorage.setItem('familyPortalTheme',theme.value)};
 render();
 if(cloudMode())FamilyCloud.onAuth(user=>handleCloudUser(user));

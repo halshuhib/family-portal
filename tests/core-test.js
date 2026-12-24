@@ -67,7 +67,7 @@ assert.equal(C.salaryTotals(null,'2026-12'),null);
 assert.equal(C.salaryTotals({basic:null,transportAllowance:null,allowances:null,natureAllowance:null,extras:{}},'2026-12').netSalary,null);
 assert.equal(C.salaryTotals({basic:null,transportAllowance:null,allowances:null,natureAllowance:null,extras:{}},'2026-12').grossSalary,null);
 // v0.4.0: child requests, budget, age-banded tasks, monthly points
-assert.equal(C.emptyState().version,'0.12.7');
+assert.equal(C.emptyState().version,'0.12.8');
 assert.equal(C.ageBand('2021-06-01','2026-12-23').id,'under6');
 assert.equal(C.ageBand('2018-06-01','2026-12-23').id,'6to9');
 assert.equal(C.ageBand('2014-06-01','2026-12-23').id,'10to12');
@@ -345,4 +345,14 @@ assert.ok(appSrc.includes('أول مرة هنا — إنشاء حساب رب ا�
 assert.ok(appSrc.includes('لا تستخدم نموذج الدخول')); // 3 guide: no cloud account yet = login form rejects
 assert.ok(appSrc.includes("'current-password'")); // 4 login fields autocomplete current, not new
 assert.ok(appSrc.includes('email-already-in-use')); // 5 signup of existing account routes back to login
-console.log('family-portal core tests: 276/276 passed');
+// --- v0.12.8: refresh/home buttons visibly work after approval ---
+const cloudSrc=require('fs').readFileSync(__dirname+'/../assets/cloud.js','utf8');
+assert.ok(appSrc.includes('refreshCloudStatus')); // 1 refresh has explicit handler
+assert.ok(appSrc.includes('جارٍ التحقق من الاعتماد')); // 2 busy indicator on refresh
+assert.ok(appSrc.includes('لم يظهر الاعتماد بعد')); // 3 explicit result if still waiting
+assert.ok(appSrc.includes('تم الاعتماد')); // 4 explicit result when approved
+assert.ok(cloudSrc.includes("source: 'server'")); // 5 forced server read, not browser cache
+assert.ok(appSrc.includes('أنت مسجل دخولك أصلًا')); // 6 no password again after approval
+assert.ok(appSrc.includes('waitingPoll')); // 7 auto recheck while waiting
+assert.ok(appSrc.includes('أنت في الصفحة الرئيسية')); // 8 home button visible effect
+console.log('family-portal core tests: 284/284 passed');

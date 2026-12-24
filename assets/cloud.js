@@ -94,13 +94,17 @@ const FamilyCloud = (() => {
   async function sendPasswordReset(email) {
     await auth().sendPasswordResetEmail(FamilyCore.normalizeEmail(email));
   }
-  async function familyIdFor(uid) {
-    const snap = await db().collection('userFamilies').doc(uid).get();
+  // forceServer: قراءة من الخادم مباشرة لا من ذاكرة المتصفح، حتى يظهر
+  // اعتماد مدير النظام فور تسجيله في وحدة التحكم دون انتظار تحديث الذاكرة.
+  async function familyIdFor(uid, forceServer) {
+    const snap = await db().collection('userFamilies').doc(uid)
+      .get(forceServer ? { source: 'server' } : undefined);
     return snap.exists ? snap.data().familyId : null;
   }
-  async function isSystemOwner(uid) {
+  async function isSystemOwner(uid, forceServer) {
     try {
-      const snap = await db().collection('systemOwners').doc(uid).get();
+      const snap = await db().collection('systemOwners').doc(uid)
+        .get(forceServer ? { source: 'server' } : undefined);
       return snap.exists;
     } catch { return false; }
   }
